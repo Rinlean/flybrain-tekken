@@ -31,24 +31,19 @@ from dataclasses import dataclass, field
 
 @dataclass
 class LIFParams:
-    tau_mem: float = 0.08        # membrane time constant (s) -- kept > 1 frame
-                                  # (1/60s) so postsynaptic jumps from one
-                                  # frame's spikes survive long enough to
-                                  # summate with the next frame's, instead
-                                  # of leaking away almost entirely between
-                                  # steps (see step() docstring)
+    tau_mem: float = 0.02        # membrane time constant (s)
     v_rest: float = 0.0
     v_threshold: float = 1.0
     v_reset: float = 0.0
     refractory_steps: int = 2
     synaptic_gain: float = 1.0   # scales connectome weights -> instantaneous PSP jump
-    input_gain: float = 40.0    # scales continuous sensory drive -> current
-    leak_to_rest: bool = True
+    input_gain: float = 100.0    # scales continuous sensory drive -> current
+    substeps: int = 16           # internal sub-steps per frame (~1 ms at 60 Hz)
 
     # Tuning notes:
     # - synaptic_gain: a spike from a neuron with weight w delivers an
     #   instantaneous voltage jump of w * synaptic_gain to each postsynaptic
-    #   neuron. With v_threshold=1.0 and typical connectome weights ~0.5,
+    #   neuron. With v_threshold=1.0 and normalized connectome weights,
     #   a handful of simultaneously-active presynaptic neurons should be
     #   enough to fire a downstream neuron -- if nothing downstream of
     #   your sensory layer ever spikes, raise this first.
@@ -56,7 +51,7 @@ class LIFParams:
     #   steady-state voltage is v_ss = d * tau_mem (standard LIF fixed
     #   point). With tau_mem=0.02 and v_threshold=1.0, you need d >= 50 to
     #   spike at all. sensory injection is scaled by ~2.0 in main.py
-    #   before input_gain is applied, so input_gain=40 -> drive up to 80.
+    #   before input_gain is applied, so input_gain=100 -> drive up to 200.
 
 
 class LIFNetwork:
@@ -72,6 +67,7 @@ class LIFNetwork:
         self.v = np.full(self.n, self.p.v_rest, dtype=np.float64)
         self.refractory = np.zeros(self.n, dtype=np.int32)
         self.spikes = np.zeros(self.n, dtype=bool)
+        self.last_spike_count = 0
 
         # rolling motor "activity" so a single frame's spikes don't cause
         # jittery on/off button mashing -- exponential moving average
@@ -79,46 +75,64 @@ class LIFNetwork:
         self.motor_ema_alpha = 0.3
 
     def step(self, dt: float, external_input: np.ndarray | None = None) -> np.ndarray:
-        """Advance the network by one tick.
+        """Advance the network by one frame, using `p.substeps` internal steps
+        of `dt / p.substeps` (~1 ms at 60 Hz with substeps=16).
 
         external_input: shape (n,) additive CONTINUOUS current injected
-        this step (typically nonzero only at sensory indices, and meant
+        this frame (typically nonzero only at sensory indices, and meant
         to represent a sustained drive like "opponent health is low" that
         persists across frames). Pass None for no external drive.
 
         Synaptic input from other neurons' spikes is handled separately
         as an instantaneous voltage jump (a standard simple current-based
         synapse model) rather than being integrated through the leaky
-        dv/dt alongside external_input -- if it were scaled by dt the way
-        a continuous current is, a single incoming spike would barely
-        nudge the membrane at all, and nothing would ever propagate past
-        directly-driven sensory neurons.
+        dv/dt alongside external_input.
 
-        Returns: boolean spike array for this step, shape (n,)
+        Returns: boolean array of neurons that spiked at least once during
+        this frame, shape (n,).
         """
         p = self.p
-        not_refractory = self.refractory <= 0
-
-        # 1) synaptic input from LAST step's spikes -> instantaneous PSP jump
-        syn_input = self.spikes.astype(np.float64) @ self.W  # (n,) row-vec * (n,n)
-        syn_input = np.asarray(syn_input).ravel() * p.synaptic_gain
-        self.v = np.where(not_refractory, self.v + syn_input, self.v)
-
-        # 2) leaky integration of continuous external drive (Euler step)
+        substeps = max(1, int(p.substeps))
+        sub_dt = dt / substeps
         drive = external_input * p.input_gain if external_input is not None else 0.0
-        dv = (-(self.v - p.v_rest) / p.tau_mem + drive) * dt
-        self.v = np.where(not_refractory, self.v + dv, self.v)
 
-        self.spikes = (self.v >= p.v_threshold) & not_refractory
-        self.v = np.where(self.spikes, p.v_reset, self.v)
-        self.refractory = np.where(self.spikes, p.refractory_steps, self.refractory)
-        self.refractory = np.maximum(self.refractory - 1, 0)
+        frame_spikes = np.zeros(self.n, dtype=bool)
+        total_spikes = 0
 
-        motor_spikes = self.spikes[self.motor_idx].astype(np.float64)
+        for _ in range(substeps):
+            not_refractory = self.refractory <= 0
+            self.refractory = np.maximum(self.refractory - 1, 0)
+
+            # 1) synaptic input from previous substep's spikes -> instantaneous PSP jump
+            if np.any(self.spikes):
+                syn_input = self.spikes.astype(np.float64) @ self.W  # (n,) row-vec * (n,n)
+                syn_input = np.asarray(syn_input).ravel() * p.synaptic_gain
+                self.v = np.where(not_refractory, self.v + syn_input, self.v)
+
+            # 2) leaky integration of continuous external drive (Euler step)
+            dv = (-(self.v - p.v_rest) / p.tau_mem + drive) * sub_dt
+            self.v = np.where(not_refractory, self.v + dv, self.v)
+
+            self.spikes = (self.v >= p.v_threshold) & not_refractory
+            self.v = np.where(self.spikes, p.v_reset, self.v)
+            self.refractory = np.where(self.spikes, p.refractory_steps, self.refractory)
+
+            frame_spikes |= self.spikes
+            total_spikes += int(np.count_nonzero(self.spikes))
+
+        self.last_spike_count = total_spikes
+
+        motor_spikes = frame_spikes[self.motor_idx].astype(np.float64)
         self.motor_activity = (self.motor_ema_alpha * motor_spikes
-                                + (1 - self.motor_ema_alpha) * self.motor_activity)
+                               + (1.0 - self.motor_ema_alpha) * self.motor_activity)
 
-        return self.spikes
+        return frame_spikes
+
+    def mean_firing_rate_hz(self, dt: float) -> float:
+        """Estimated population mean firing rate (Hz) over the last frame."""
+        if self.n == 0 or dt <= 0.0:
+            return 0.0
+        return float(self.last_spike_count) / (self.n * dt)
 
     def inject_sensory(self, values: np.ndarray) -> np.ndarray:
         """Build an external_input array with `values` (same length as
