@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local calibration (monitor/resolution specific)
+configs/regions.json
+
+# Exported connectome datasets (large local files from neuPrint / FlyWire)
+data/*.csv
+data/*.parquet
+data/*.feather
+data/*.npz
+data/*.h5
+
+# Captured screenshots / debug frames / logs
+debug/
+recordings/
+*.png
+*.mp4
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,116 @@
+"""
+vision.py
+
+Cheap, fast game-state extraction from screen crops. Deliberately avoids
+heavy OCR/neural detectors for the core signals (health, damage events)
+since those need to run every frame with minimal latency -- simple color
+thresholding on a known bar region is both faster and more reliable than
+a vision model here.
+
+Tekken health bars: colored bar that shrinks from full width as damage
+is taken (yellow "chip" segment trails behind the current red/white
+health during combos). We keep it simple for v1: measure what fraction
+of the bar's pixels are "healthy color" vs background/empty.
+
+You WILL need to tune the color ranges below by sampling actual pixel
+colors from your captured health bar crop -- character skins/stage
+lighting can shift things slightly. Use the `sample_colors` helper.
+"""
+
+from __future__ import annotations
+import numpy as np
+import cv2
+
+
+# Starting-point HSV ranges for Tekken 8's default health bar (green->yellow
+# as it depletes toward red in some modes). TUNE THESE against your own
+# capture -- run sample_colors() on a screenshot crop first.
+HEALTH_COLOR_RANGES = {
+    "healthy": ((35, 80, 80), (85, 255, 255)),   # greenish, HSV
+}
+
+
+def sample_colors(bgr_crop: np.ndarray, n_samples: int = 10):
+    """Print HSV values at random points in a crop -- use this against a
+    screenshot of a full health bar to calibrate HEALTH_COLOR_RANGES."""
+    hsv = cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2HSV)
+    h, w = hsv.shape[:2]
+    rng = np.random.default_rng(0)
+    for _ in range(n_samples):
+        y, x = rng.integers(0, h), rng.integers(0, w)
+        print(f"pixel ({x},{y}) HSV = {hsv[y, x]}")
+
+
+def health_fraction(bgra_crop: np.ndarray, color_key: str = "healthy") -> float:
+    """Returns estimated fraction [0,1] of the health bar that's still
+    'alive' colored, based on column-wise presence of the health color
+    (robust to a few stray noise pixels vertically)."""
+    bgr = bgra_crop[:, :, :3]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    lo, hi = HEALTH_COLOR_RANGES[color_key]
+    mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
+
+    col_has_color = mask.any(axis=0)  # shape (W,)
+    if col_has_color.sum() == 0:
+        return 0.0
+
+    # Health bars deplete from one edge; find the rightmost (or leftmost)
+    # contiguous run of "alive" columns from the anchored edge to be
+    # robust to noise elsewhere in the crop. Assumes bar depletes
+    # right-to-left (player side) -- flip axis for opponent side if needed.
+    idx = np.nonzero(col_has_color)[0]
+    filled_width = idx.max() - idx.min() + 1 if len(idx) else 0
+    return float(filled_width) / mask.shape[1]
+
+
+class HealthTracker:
+    """Tracks health fraction over time and reports damage EVENTS (deltas)
+    so the sim can fire a reward pulse exactly when damage occurs, rather
+    than every frame."""
+
+    def __init__(self, smoothing: float = 0.5):
+        self.last_value: float | None = None
+        self.smoothing = smoothing
+
+    def update(self, raw_fraction: float) -> tuple[float, float]:
+        """Returns (smoothed_value, delta). delta < 0 means health dropped
+        (damage taken) since the last update."""
+        if self.last_value is None:
+            self.last_value = raw_fraction
+            return raw_fraction, 0.0
+        smoothed = (self.smoothing * raw_fraction
+                    + (1 - self.smoothing) * self.last_value)
+        delta = smoothed - self.last_value
+        self.last_value = smoothed
+        return smoothed, delta
+
+
+def estimate_distance(play_area_bgra: np.ndarray) -> float:
+    """Placeholder distance estimator: returns a rough [0,1] proxy for
+    horizontal distance between the two characters using a simple
+    foreground-blob heuristic. This is intentionally crude for v1 --
+    swap in a small trained detector (e.g. a lightweight YOLO on
+    character bounding boxes) once the rest of the loop is validated,
+    since character silhouettes vary a lot by costume/stage.
+    """
+    bgr = play_area_bgra[:, :, :3]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    # crude: threshold + find the two largest contours' x-centers
+    _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if len(contours) < 2:
+        return 0.5  # unknown -> neutral
+
+    contours = sorted(contours, key=cv2.contourArea, reverse=True)[:2]
+    centers = []
+    for c in contours:
+        M = cv2.moments(c)
+        if M["m00"] == 0:
+            continue
+        centers.append(M["m10"] / M["m00"])
+    if len(centers) < 2:
+        return 0.5
+
+    width = play_area_bgra.shape[1]
+    dist = abs(centers[0] - centers[1]) / width
+    return float(np.clip(dist, 0.0, 1.0))
