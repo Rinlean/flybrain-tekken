@@ -97,11 +97,15 @@ def load_from_csv(neurons_csv: str, synapses_csv: str,
             type_lookup.get(pre) in inhibitory_types
             or nt_lookup.get(pre, "") in DROSOPHILA_INHIBITORY_NT
         )
-        sign = -1.0 if is_inh else 1.0
-        mag = float(np.log1p(abs(float(w)))) if normalize == "log1p_row" else abs(float(w))
+        raw_w = float(w)
+        if normalize == "log1p_row":
+            sign = -1.0 if is_inh else 1.0
+            val = sign * float(np.log1p(abs(raw_w)))
+        else:
+            val = -abs(raw_w) if is_inh else raw_w
         rows.append(i)
         cols.append(j)
-        vals.append(sign * mag)
+        vals.append(val)
 
     if dropped:
         print(f"[connectome] dropped {dropped} synapses referencing unknown neuron ids")
@@ -178,6 +182,13 @@ def build_synthetic_connectome(n_neurons: int = 2000,
     vals = weight_mag * sign
 
     weights = sp.csr_matrix((vals, (pre, post)), shape=(n_neurons, n_neurons), dtype=np.float64)
+    if weights.nnz > 0:
+        # Normalize per-postsynaptic L1 weight so recurrent interneurons and
+        # high-fan-in motor pools stay in a healthy non-seizing firing band.
+        col_l1 = np.asarray(np.abs(weights).sum(axis=0)).ravel()
+        target_l1 = 2.0
+        scale = np.where(col_l1 > 0.0, target_l1 / np.where(col_l1 > 0.0, col_l1, 1.0), 0.0)
+        weights = (weights @ sp.diags(scale, format="csr")).tocsr()
     id_to_index = {int(i): int(i) for i in neuron_ids}
     return Connectome(neuron_ids, types, weights, id_to_index)
 

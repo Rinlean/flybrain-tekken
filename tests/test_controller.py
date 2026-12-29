@@ -31,3 +31,21 @@ def test_dry_run_controller_works_without_vigembus():
     cmd = MotorCommand()
     assert cmd.approach is False
     assert isinstance(is_tekken_focused("__unlikely_window_title_xyz__"), bool)
+
+
+def test_scattered_indices_and_headless_cli_smoke():
+    import main as app_main
+    from sim.simulation import LIFNetwork, LIFParams
+    import scipy.sparse as sp
+
+    # Non-contiguous scattered sensory, reward, and motor indices must never overlap
+    s_idx = np.array([1, 7, 15])
+    r_idx = np.array([2, 9])
+    m_idx = np.array([4, 12, 18, 19, 20, 21, 22, 23])
+    net = LIFNetwork(25, sp.csr_matrix((25, 25)), s_idx, m_idx, params=LIFParams())
+    ext = net.inject_sensory(np.array([1.0, 2.0, 3.0]))
+    ext = net.reward_pulse(r_idx, magnitude=-1.5, ext=ext)
+    assert np.allclose(ext[s_idx], [1.0, 2.0, 3.0])
+    assert np.allclose(ext[r_idx], [-1.5, -1.5])
+
+    assert app_main.main(["--headless", "--steps", "10"]) == 0

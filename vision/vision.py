@@ -22,11 +22,17 @@ import numpy as np
 import cv2
 
 
-# Starting-point HSV ranges for Tekken 8's default health bar (green->yellow
-# as it depletes toward red in some modes). TUNE THESE against your own
-# capture -- run sample_colors() on a screenshot crop first.
-HEALTH_COLOR_RANGES = {
-    "healthy": ((35, 80, 80), (85, 255, 255)),   # greenish, HSV
+# Starting-point HSV ranges for Tekken 8's health bar:
+# green (healthy), yellow/orange (active damage), red (Rage <25% HP).
+# TUNE THESE against your own capture -- run sample_colors() on a
+# screenshot crop first.
+HEALTH_COLOR_RANGES: dict[str, list[tuple[tuple[int, int, int], tuple[int, int, int]]]] = {
+    "healthy": [
+        ((35, 80, 80), (85, 255, 255)),    # green healthy bar
+        ((15, 80, 80), (35, 255, 255)),    # yellow/orange active damage
+        ((0, 80, 80), (15, 255, 255)),     # red Rage (low hue wrap)
+        ((165, 80, 80), (179, 255, 255)),  # red Rage (high hue wrap)
+    ],
 }
 
 
@@ -59,8 +65,9 @@ def health_fraction(
 
     bgr = bgra_crop[:, :, :3]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    lo, hi = HEALTH_COLOR_RANGES[color_key]
-    mask = cv2.inRange(hsv, np.array(lo), np.array(hi)) > 0
+    mask = np.zeros(hsv.shape[:2], dtype=bool)
+    for lo, hi in HEALTH_COLOR_RANGES[color_key]:
+        mask |= cv2.inRange(hsv, np.array(lo), np.array(hi)) > 0
 
     col_fill = mask.mean(axis=0)  # fraction of column height matching color
     filled = col_fill >= min_col_fill

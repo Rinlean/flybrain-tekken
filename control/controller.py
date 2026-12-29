@@ -15,9 +15,30 @@ generator, and descending neuron mapping for real connectomes):
 
 from __future__ import annotations
 import ctypes
+from ctypes import wintypes
 from dataclasses import dataclass
 import sys
 import numpy as np
+
+
+_USER32 = None
+
+
+def _get_user32():
+    """Return ctypes user32 handle with explicit 64-bit-safe argtypes/restype."""
+    global _USER32
+    if _USER32 is None:
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.argtypes = []
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        u32.GetWindowTextLengthW.restype = ctypes.c_int
+        u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u32.GetWindowTextW.restype = ctypes.c_int
+        u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        u32.GetAsyncKeyState.restype = ctypes.c_short
+        _USER32 = u32
+    return _USER32
 
 
 @dataclass(frozen=True)
@@ -81,7 +102,7 @@ def is_tekken_focused(window_title_substr: str = "TEKKEN 8") -> bool:
     """Return True if the Windows foreground window title contains `window_title_substr`."""
     if sys.platform != "win32":
         return False
-    user32 = ctypes.windll.user32
+    user32 = _get_user32()
     hwnd = user32.GetForegroundWindow()
     if not hwnd:
         return False
@@ -97,7 +118,7 @@ def is_kill_switch_pressed(vk_code: int = 0x7B) -> bool:
     """Return True if the global kill-switch key (default: F12) is currently pressed."""
     if sys.platform != "win32":
         return False
-    return bool(ctypes.windll.user32.GetAsyncKeyState(vk_code) & 0x8000)
+    return bool(_get_user32().GetAsyncKeyState(vk_code) & 0x8000)
 
 
 class TekkenController:
