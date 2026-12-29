@@ -19,13 +19,26 @@ Usage:
 """
 
 from __future__ import annotations
+import ctypes
 import json
+from pathlib import Path
+import sys
 import cv2
 import mss
 import numpy as np
 
 REGION_NAMES = ["player_health", "opponent_health", "play_area"]
-OUT_PATH = "configs/regions.json"
+OUT_PATH = Path(__file__).resolve().parent.parent / "configs" / "regions.json"
+
+
+def enable_dpi_awareness() -> None:
+    """Ensure physical pixel coordinates match between mss and OpenCV on Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
 
 
 def select_region(img: np.ndarray, label: str):
@@ -39,6 +52,7 @@ def select_region(img: np.ndarray, label: str):
 
 
 def main():
+    enable_dpi_awareness()
     with mss.mss() as sct:
         monitor = sct.monitors[1]
         shot = np.array(sct.grab(monitor))
@@ -50,6 +64,7 @@ def main():
         if box is not None:
             regions[name] = box
 
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(OUT_PATH, "w") as f:
         json.dump(regions, f, indent=2)
     print(f"Saved {len(regions)} regions to {OUT_PATH}")

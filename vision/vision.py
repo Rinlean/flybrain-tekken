@@ -41,26 +41,44 @@ def sample_colors(bgr_crop: np.ndarray, n_samples: int = 10):
         print(f"pixel ({x},{y}) HSV = {hsv[y, x]}")
 
 
-def health_fraction(bgra_crop: np.ndarray, color_key: str = "healthy") -> float:
+def health_fraction(
+    bgra_crop: np.ndarray,
+    anchor: str = "left",
+    color_key: str = "healthy",
+    min_col_fill: float = 0.3,
+    max_gap: int = 2,
+) -> float:
     """Returns estimated fraction [0,1] of the health bar that's still
-    'alive' colored, based on column-wise presence of the health color
-    (robust to a few stray noise pixels vertically)."""
+    'alive' colored, scanning outward from the anchored edge (`"left"`
+    for P1, `"right"` for P2) with a small gap tolerance so stray pixels
+    on the far edge cannot inflate HP."""
+    if anchor not in ("left", "right"):
+        raise ValueError(f"anchor must be 'left' or 'right', got {anchor!r}")
+    if bgra_crop.size == 0 or bgra_crop.shape[0] == 0 or bgra_crop.shape[1] == 0:
+        return 0.0
+
     bgr = bgra_crop[:, :, :3]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     lo, hi = HEALTH_COLOR_RANGES[color_key]
-    mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
+    mask = cv2.inRange(hsv, np.array(lo), np.array(hi)) > 0
 
-    col_has_color = mask.any(axis=0)  # shape (W,)
-    if col_has_color.sum() == 0:
-        return 0.0
+    col_fill = mask.mean(axis=0)  # fraction of column height matching color
+    filled = col_fill >= min_col_fill
+    if anchor == "right":
+        filled = filled[::-1]
 
-    # Health bars deplete from one edge; find the rightmost (or leftmost)
-    # contiguous run of "alive" columns from the anchored edge to be
-    # robust to noise elsewhere in the crop. Assumes bar depletes
-    # right-to-left (player side) -- flip axis for opponent side if needed.
-    idx = np.nonzero(col_has_color)[0]
-    filled_width = idx.max() - idx.min() + 1 if len(idx) else 0
-    return float(filled_width) / mask.shape[1]
+    gap = 0
+    last_filled = -1
+    for idx, is_filled in enumerate(filled):
+        if is_filled:
+            last_filled = idx
+            gap = 0
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+
+    return float(last_filled + 1) / len(filled)
 
 
 class HealthTracker:
