@@ -161,7 +161,11 @@ impl Win32RegionCapture {
             }
         }
 
-        Ok(Frame::new(region.width as usize, region.height as usize, bgra))
+        Ok(Frame::new(
+            region.width as usize,
+            region.height as usize,
+            bgra,
+        ))
     }
 
     #[cfg(not(windows))]

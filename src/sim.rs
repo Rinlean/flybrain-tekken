@@ -258,7 +258,7 @@ fn run_impulse_trial(
         0.0
     };
 
-    per_dn_counts.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    per_dn_counts.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
     let top_dn_types = per_dn_counts
         .into_iter()
         .filter(|&(_, c)| c > 0)
@@ -336,7 +336,8 @@ pub fn validate_lc_dn_impulse(
         && right_stim.mean_rate_hz <= 80.0;
     let clean_decay = left_stim.decay_rate_hz < 5.0 && right_stim.decay_rate_hz < 5.0;
     let ipsilateral = left_stim.asymmetry > 0.0 && right_stim.asymmetry < 0.0;
-    let passed = both_active && healthy_rates && clean_decay && ipsilateral && asymmetry_shift >= 0.10;
+    let passed =
+        both_active && healthy_rates && clean_decay && ipsilateral && asymmetry_shift >= 0.10;
 
     Ok(ImpulseResponseReport {
         left_lc_count: left_lc.len(),
@@ -406,7 +407,12 @@ mod tests {
         let s_idx = vec![1, 7, 15];
         let r_idx = vec![2, 9];
         let m_idx = vec![4, 12, 18, 19, 20, 21, 22, 23];
-        let net = LIFNetwork::new(CsrMatrix::empty(25), s_idx.clone(), m_idx, LIFParams::default());
+        let net = LIFNetwork::new(
+            CsrMatrix::empty(25),
+            s_idx.clone(),
+            m_idx,
+            LIFParams::default(),
+        );
         let mut ext = net.inject_sensory(&[1.0, 2.0, 3.0]);
         net.reward_pulse(&r_idx, -1.5, &mut ext);
         assert_eq!(ext[1], 1.0);
@@ -447,10 +453,8 @@ mod tests {
     fn test_validate_lc_dn_impulse_detects_bilateral_asymmetry() {
         use std::fs;
 
-        let dir = std::env::temp_dir().join(format!(
-            "flybrain_tekken_impulse_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("flybrain_tekken_impulse_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let neurons = dir.join("neurons.csv");

@@ -178,13 +178,15 @@ pub fn estimate_distance(play_area: &Frame) -> f64 {
     let mut gray = vec![0u8; total_px];
     let mut hist = [0u32; 256];
 
-    for i in 0..total_px {
+    for (i, slot) in gray.iter_mut().enumerate() {
         let off = i * 4;
         let b = play_area.bgra[off] as f64;
         let g = play_area.bgra[off + 1] as f64;
         let r = play_area.bgra[off + 2] as f64;
-        let lum = (0.114 * b + 0.587 * g + 0.299 * r).round().clamp(0.0, 255.0) as u8;
-        gray[i] = lum;
+        let lum = (0.114 * b + 0.587 * g + 0.299 * r)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        *slot = lum;
         hist[lum as usize] += 1;
     }
 

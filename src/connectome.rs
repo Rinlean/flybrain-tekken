@@ -144,7 +144,10 @@ impl Connectome {
 
     fn side_matches(&self, idx: usize, side: Option<&str>) -> bool {
         match side {
-            Some(s) => self.sides.get(idx).is_some_and(|v| v.eq_ignore_ascii_case(s)),
+            Some(s) => self
+                .sides
+                .get(idx)
+                .is_some_and(|v| v.eq_ignore_ascii_case(s)),
             None => true,
         }
     }
@@ -257,7 +260,10 @@ impl Connectome {
                 "[connectome] warning: {missing_slots} preferred DN channel(s) missing; backfilled in place"
             );
         }
-        let motor_labels = motor.iter().map(|&idx| self.format_neuron_label(idx)).collect();
+        let motor_labels = motor
+            .iter()
+            .map(|&idx| self.format_neuron_label(idx))
+            .collect();
 
         Ok(NeuronPools {
             sensory,
@@ -316,8 +322,8 @@ pub fn load_from_csv(
             .trim()
             .to_ascii_uppercase();
 
-        let inh = inhibitory_types.is_some_and(|set| set.contains(&ntype))
-            || is_inhibitory_nt(nt_str);
+        let inh =
+            inhibitory_types.is_some_and(|set| set.contains(&ntype)) || is_inhibitory_nt(nt_str);
 
         let idx = neuron_ids.len();
         id_to_index.insert(nid.clone(), idx);
@@ -361,7 +367,9 @@ pub fn load_from_csv(
             .parse()
             .map_err(|e| format!("synapses.csv row {row_num}: invalid weight '{raw_str}': {e}"))?;
         if !raw_w.is_finite() {
-            return Err(format!("synapses.csv row {row_num}: non-finite weight '{raw_str}'").into());
+            return Err(
+                format!("synapses.csv row {row_num}: non-finite weight '{raw_str}'").into(),
+            );
         }
         let inh = is_inhibitory[i];
         let val = match normalize {
@@ -454,22 +462,23 @@ pub fn build_synthetic_connectome(
     let n_i_i = n_synapses.saturating_sub(n_s_i + n_i_m + n_r_i);
 
     let mut edges = Vec::with_capacity(n_synapses);
-    let mut add_block = |count: usize, pre_range: std::ops::Range<usize>, post_range: std::ops::Range<usize>| {
-        for _ in 0..count {
-            let pre = rng.gen_range(pre_range.clone());
-            let post = rng.gen_range(post_range.clone());
-            if pre == post {
-                continue;
+    let mut add_block =
+        |count: usize, pre_range: std::ops::Range<usize>, post_range: std::ops::Range<usize>| {
+            for _ in 0..count {
+                let pre = rng.gen_range(pre_range.clone());
+                let post = rng.gen_range(post_range.clone());
+                if pre == post {
+                    continue;
+                }
+                let mag: f64 = rng.gen_range(0.05..1.0);
+                let sign = if rng.gen::<f64>() < inhibitory_fraction {
+                    -1.0
+                } else {
+                    1.0
+                };
+                edges.push((pre, post, mag * sign));
             }
-            let mag: f64 = rng.gen_range(0.05..1.0);
-            let sign = if rng.gen::<f64>() < inhibitory_fraction {
-                -1.0
-            } else {
-                1.0
-            };
-            edges.push((pre, post, mag * sign));
-        }
-    };
+        };
 
     if n_s_i > 0 {
         add_block(n_s_i, 0..n_sensory, inter_start..inter_end);
@@ -502,11 +511,8 @@ mod tests {
     use std::fs;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "flybrain_tekken_{}_{}",
-            name,
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("flybrain_tekken_{}_{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -522,7 +528,11 @@ mod tests {
             "id,type,nt_type\n1,LC10,ACH\n2,LN1,GABA\n3,LN2,GLUT\n4,DNp01,ACH\n",
         )
         .unwrap();
-        fs::write(&synapses, "pre_id,post_id,weight\n1,4,500\n2,4,200\n3,4,100\n").unwrap();
+        fs::write(
+            &synapses,
+            "pre_id,post_id,weight\n1,4,500\n2,4,200\n3,4,100\n",
+        )
+        .unwrap();
 
         let conn = load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).unwrap();
         let w0 = conn.weights.get(0, 3);
@@ -575,7 +585,10 @@ mod tests {
     #[test]
     fn test_synthetic_connectome_has_feedforward_bias_and_reward_pool() {
         let conn = build_synthetic_connectome(500, 10_000, 50, 8, 10, 0.3, 42).unwrap();
-        let s_idx: HashSet<usize> = conn.indices_for_type_prefix("SENSORY").into_iter().collect();
+        let s_idx: HashSet<usize> = conn
+            .indices_for_type_prefix("SENSORY")
+            .into_iter()
+            .collect();
         let r_idx: HashSet<usize> = conn.indices_for_type_prefix("REWARD").into_iter().collect();
         let m_idx: HashSet<usize> = conn.indices_for_type_prefix("MOTOR").into_iter().collect();
 

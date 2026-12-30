@@ -148,9 +148,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .into());
     }
 
-    let max_steps = args
-        .steps
-        .or_else(|| if args.headless { Some(120) } else { None });
+    let max_steps = args.steps.or(if args.headless { Some(120) } else { None });
 
     let running = Arc::new(AtomicBool::new(true));
     {
@@ -194,7 +192,10 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
         println!(
             "Impulse-response validation ({frames} frames): LC(L={}, R={}) -> DN(L={}, R={})",
-            report.left_lc_count, report.right_lc_count, report.left_dn_count, report.right_dn_count
+            report.left_lc_count,
+            report.right_lc_count,
+            report.left_dn_count,
+            report.right_dn_count
         );
         println!(
             "  Left  LC stim: mean={:.2} Hz, decay={:.2} Hz | DN_L={} DN_R={} | asym={:+.3} | top={:?}",
@@ -279,7 +280,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let mut was_focused = true;
     let mut sensory_values = vec![0.0f64; n_sensory];
 
-    while running.load(Ordering::SeqCst) && max_steps.map_or(true, |limit| step_idx < limit) {
+    while running.load(Ordering::SeqCst) && max_steps.is_none_or(|limit| step_idx < limit) {
         if !args.headless {
             if is_kill_switch_pressed(VK_F12) {
                 println!("F12 kill-switch pressed; releasing controller inputs and exiting.");

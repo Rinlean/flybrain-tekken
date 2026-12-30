@@ -42,10 +42,7 @@ fn test_headless_cli_p2_mode() {
 fn test_cli_csv_loading_and_validate_impulse() {
     use std::fs;
 
-    let dir = std::env::temp_dir().join(format!(
-        "flybrain_tekken_cli_csv_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("flybrain_tekken_cli_csv_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let neurons = dir.join("neurons.csv");
@@ -117,7 +114,10 @@ id,type,nt_type,side
         String::from_utf8_lossy(&run_out.stderr)
     );
     let run_stdout = String::from_utf8_lossy(&run_out.stdout);
-    assert!(run_stdout.contains("Completed 15 steps"), "stdout: {run_stdout}");
+    assert!(
+        run_stdout.contains("Completed 15 steps"),
+        "stdout: {run_stdout}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
