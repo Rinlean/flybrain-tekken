@@ -51,6 +51,13 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 - **Live Neural Telemetry Dashboard (`egui`/`eframe`):** Native 60 FPS Rust UI showing real-time spike raster, `LC → CX → DN` activity bars, virtual gamepad overlay, ROI calibration picker (replacing `scripts/calibrate.py`), and round-by-round damage dealt/taken metrics.
 - **Evaluation harness:** Record 10-round offline vs. CPU / mirror-match benchmarks comparing: (a) random synthetic baseline, (b) frozen real connectome, and (c) real connectome + R-STDP / imitation.
 
+### Phase 5 — v5 Matchup Visual Cortex & Frame-Tight Punish Module *(Optional Hybrid Upgrade)*
+**Goal:** Enable exact frame-data punishing, string-ducking matchup knowledge, and frame-tight execution for a chosen mirror-match character without reading game memory.
+- **Pose + temporal move/string classifier (`ort` ONNX):** Extract 2D opponent skeleton keypoints (`YOLOv8n-pose` / `MoveNet`) over an 8–20 frame sliding window + block-spark detection to classify one character's key punishable moves (`-10..-12`, `-13..-14`, `-15+` buckets) and duckable string starters, feeding dedicated sensory neurons.
+- **Practice Mode Frame-Data HUD auto-labeler:** OCR Tekken 8's built-in Practice Mode frame-advantage overlay during `--record` so blocking moves in Practice auto-labels training clips with exact frame disadvantage.
+- **Working-memory interneurons (`sim.rs`):** Add a small pool of slow-decay interneurons (`tau_mem = 300–500 ms`) so string-starter detections stay active long enough to gate hit-2 ducking + `WS` launch CPGs.
+- **Frame-tight execution:** Replace single-neuron slow EMA with population spike-count readout across descending-neuron pools (`8–20` DNs/action) and add **CPG input buffering** aligned to Tekken 8's ~5–8 frame block-stun recovery buffer.
+
 ---
 
 ## Optional Bold "10×" Upgrades (Post-MVP, Cherry-Pick Only)
