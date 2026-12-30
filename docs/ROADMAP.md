@@ -40,12 +40,15 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 - **DXGI capture upgrade (`windows-capture` / DXGI Desktop Duplication):** Drop-in `FrameCapture` implementation for lower capture latency than Win32 `BitBlt` while staying 100% external (no memory reading).
 - **Motor decoder polish:** Minimum hold/tap windows for sidestep vs. crouch, `1+2`/`3+4` chords, and block-on-looming bias.
 
-### Phase 4 — v4 Memory, "Learn From Me" Training & Live Telemetry Showcase
-**Goal:** Give the flybrain persistent memory across sessions, let you train it in mirror matches or from your own gameplay, and visualize its brain live.
+### Phase 4 — v4 Native Desktop UI, Memory & "Learn From Me" Training
+**Goal:** Make the app effortless to set up and run via a single native Rust desktop UI (no CLI flags or Python calibration scripts required), give the flybrain persistent memory across sessions, let you train it in mirror matches or from your own gameplay, and visualize its brain live.
+- **Native Desktop App & Guided Setup UX (`egui`/`eframe`):** Single-window launcher & control panel with:
+  - **One-click setup & ROI calibration:** Visual drag-to-calibrate overlay for `player_health`, `opponent_health`, and `play_area` (replacing `scripts/calibrate.py`), plus in-app connectome fetcher/selector (`Synthetic` vs. `MaleCNS v1.0`) and ViGEmBus / Tekken 8 Borderless status checks.
+  - **Simple live controls:** P1/P2 side toggle, Headless vs. Live mode switch, `--synaptic-gain` slider, focus-guard indicator, and one-click Start/Stop (synced with the `F12` kill-switch).
+  - **Live Neural Telemetry Dashboard (60 FPS):** Real-time spike raster, `LC → CX → DN` activity bars, virtual gamepad overlay, and round-by-round damage dealt/taken metrics.
 - **Persistent R-STDP sparring (`--train --checkpoint <file>`):** Three-factor Reward-Modulated STDP on Mushroom Body (`KC → MBON`) synapses using decaying eligibility traces + HP-delta dopamine signals, with weight clamping and binary save/load checkpoints so the fly remembers and adapts to your habits across `--side p2` mirror-match sessions.
 - **"Learn From Me" recording & imitation mode (`--record` / `--imitate`):** Record your own controller inputs alongside screen state while playing Tekken 8, then bias the plastic synapses offline via supervised/Hebbian plasticity so the flybrain's sensory→motor reactions start aligned with your style.
 - **CPG motor-motif / combo primitives:** Mirror *Drosophila*'s ventral nerve cord Central Pattern Generators — extract recurring short strings/combos from your recorded gameplay and bind them to specific descending neurons (`DN*`), so firing a descending neuron triggers a clean learned string/punish while R-STDP learns *when* to use it.
-- **Live Neural Telemetry Dashboard (`egui`/`eframe`):** Native 60 FPS Rust UI showing real-time spike raster, `LC → CX → DN` activity bars, virtual gamepad overlay, ROI calibration picker (replacing `scripts/calibrate.py`), and round-by-round damage dealt/taken metrics.
 - **Evaluation harness:** Record 10-round offline vs. CPU / mirror-match benchmarks comparing: (a) random synthetic baseline, (b) frozen real connectome, and (c) real connectome + R-STDP / imitation.
 
 ### Phase 5 — v5 Matchup Visual Cortex & Frame-Tight Punish Module *(Optional Hybrid Upgrade)*

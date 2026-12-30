@@ -23,7 +23,7 @@ Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**)
 | **Phase 1** | v1 Foundation & Rust Port | ✅ Complete | Event-driven CSR LIF (`16×` sub-stepping), pure-Rust vision, Win32 capture, `vigem-client` digital D-pad, focus guard + `F12` kill-switch |
 | **Phase 2** | Real *Drosophila* Connectome | ✅ Complete | MaleCNS v1.0 GCS fetcher, 11.4k-neuron / 330k-synapse `LC*/CX/MB/DN*` subnetwork, Dale's-law NT polarity, `--validate-impulse` |
 | **Phase 3** | Fly-Vision Front-End & I/O | 🔜 Next | Retinotopic optical-flow/looming encoder (`LC*`), optional side-switch tracker, DXGI capture upgrade, motor hold/tap & chord decoder |
-| **Phase 4** | R-STDP Memory & Live Telemetry | 📋 Planned | Mushroom Body (`KC → MBON`) R-STDP checkpoints, `--record`/`--imitate`, CPG combo motifs, 60 FPS `egui` neural dashboard |
+| **Phase 4** | Native UI, R-STDP & Telemetry | 📋 Planned | Native `egui` desktop app (guided setup, ROI picker, P1/P2 & live controls, 60 FPS neural dashboard), Mushroom Body R-STDP checkpoints, `--record`/`--imitate`, CPG motifs |
 | **Phase 5** | Matchup Visual Cortex *(Optional)* | 🧪 Optional | Pose + temporal move classifier, Practice frame-data auto-labeler, working-memory interneurons, KBD/defense CPGs |
 
 See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full milestone breakdown and definition of done.
