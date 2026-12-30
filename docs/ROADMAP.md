@@ -40,14 +40,16 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 **Goal:** Replace the broken Otsu blob heuristic with real visual motion & fighter-state perception.
 - **Retinotopic motion/looming encoder:** Compute fast downsampled optical flow / looming expansion on the `play_area` crop (left/right/center visual fields) and inject directly into matching left/right `LC*` visual neurons.
 - **Optional lightweight fighter tracker (ONNX):** Detect P1/P2 bounding boxes + current side (left/right) so egocentric `approach`/`retreat` stays correct after side-switches.
-- **DXGI capture upgrade (`dxcam`):** Lower capture latency than `mss` GDI while staying 100% external (no memory reading).
+- **DXGI capture upgrade (`windows-capture` / DXGI Desktop Duplication):** Drop-in `FrameCapture` implementation for lower capture latency than Win32 `BitBlt` while staying 100% external (no memory reading).
 - **Motor decoder polish:** Minimum hold/tap windows for sidestep vs. crouch, `1+2`/`3+4` chords, and block-on-looming bias.
 
-### Phase 4 — v4 Associative Plasticity (R-STDP) & Live Telemetry Showcase
-**Goal:** Add biologically plausible online adaptation and make the experiment visually compelling to observe and share.
-- **Three-factor R-STDP** on Mushroom Body (`KC → MBON`) synapses using eligibility traces + HP-delta dopamine signals, with weight clamping and save/load checkpoints per session.
-- **Live Neural Telemetry Dashboard:** Lightweight local UI (OpenCV/PyQtGraph or browser WebSocket) showing real-time spike raster, `LC → CX → DN` activity bars, virtual gamepad overlay, and round-by-round damage dealt/taken metrics.
-- **Evaluation harness:** Record 10-round offline vs. CPU Practice benchmarks comparing: (a) random synthetic baseline, (b) frozen real connectome, and (c) real connectome + R-STDP.
+### Phase 4 — v4 Memory, "Learn From Me" Training & Live Telemetry Showcase
+**Goal:** Give the flybrain persistent memory across sessions, let you train it in mirror matches or from your own gameplay, and visualize its brain live.
+- **Persistent R-STDP sparring (`--train --checkpoint <file>`):** Three-factor Reward-Modulated STDP on Mushroom Body (`KC → MBON`) synapses using decaying eligibility traces + HP-delta dopamine signals, with weight clamping and binary save/load checkpoints so the fly remembers and adapts to your habits across `--side p2` mirror-match sessions.
+- **"Learn From Me" recording & imitation mode (`--record` / `--imitate`):** Record your own controller inputs alongside screen state while playing Tekken 8, then bias the plastic synapses offline via supervised/Hebbian plasticity so the flybrain's sensory→motor reactions start aligned with your style.
+- **CPG motor-motif / combo primitives:** Mirror *Drosophila*'s ventral nerve cord Central Pattern Generators — extract recurring short strings/combos from your recorded gameplay and bind them to specific descending neurons (`DN*`), so firing a descending neuron triggers a clean learned string/punish while R-STDP learns *when* to use it.
+- **Live Neural Telemetry Dashboard (`egui`/`eframe`):** Native 60 FPS Rust UI showing real-time spike raster, `LC → CX → DN` activity bars, virtual gamepad overlay, ROI calibration picker (replacing `scripts/calibrate.py`), and round-by-round damage dealt/taken metrics.
+- **Evaluation harness:** Record 10-round offline vs. CPU / mirror-match benchmarks comparing: (a) random synthetic baseline, (b) frozen real connectome, and (c) real connectome + R-STDP / imitation.
 
 ---
 
