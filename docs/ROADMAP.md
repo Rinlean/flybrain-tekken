@@ -15,20 +15,19 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 
 ## Phased Milestones
 
-### Phase 0 — Synthetic Scaffold *(Current)*
+### Phase 0 — Synthetic Scaffold *(Complete)*
 - [x] Basic module layout (`connectome`, `sim`, `vision`, `control`, `main`)
 - [x] Synthetic 2,000-neuron LIF loop + `mss` capture + `vgamepad` output
 - [x] Initial architecture audit, roadmap, and private GitHub repository
 
-### Phase 1 — v1 Solid Foundation & Headless Testability *(Next)*
-**Goal:** Fix every v0 bug so the pipeline is safe, deterministic, and testable without launching Tekken 8.
-- Fix `controller.py` axes (egocentric horizontal approach/retreat + digital D-pad + crouch/sidestep) and add a **Tekken window-focus guard + `F12` kill-switch**.
-- Fix `sim/simulation.py` refractory off-by-one, remove dead `leak_to_rest` flag, add **`dt = 1 ms` sub-stepping** (16 sub-steps per 60 Hz frame), and log population firing-rate stats (target healthy band: `5–40 Hz`).
-- Fix `vision/calibrate.py` DPI awareness (`SetProcessDpiAwareness`) and repo-root-relative config path; harden `vision/vision.py` anchored HP bar scanning (P1 vs P2 direction + multi-color mask).
-- Fix `connectome.py` synthetic feedforward connectivity, add Dale's-law NT polarity (`ACh = +1`, `GABA/Glu = -1`) and per-postsynaptic `log1p_row` weight normalization, and add a **headless mock runner** (`python main.py --headless --steps 120`) + `pytest` unit suite.
-- **v1 Proof Check:** `pytest -v && python main.py --headless --steps 120` passes on a machine without Tekken 8 or ViGEmBus, staying within the `16.67 ms/frame` CPU budget.
+### Phase 1 — v1 Solid Foundation & Rust Port *(Complete)*
+- [x] Fixed v0 controller axes (egocentric digital D-pad + P1/P2 side flip), Tekken 8 focus guard, and `F12` kill-switch
+- [x] Fixed LIF refractory off-by-one, added `16×` (`~1 ms`) sub-stepping, and firing-rate telemetry (`5–40 Hz` band)
+- [x] Hardened anchored multi-color HP bar scanning (green/yellow/red Rage + gap tolerance) and DPI-aware calibration
+- [x] Added Drosophila NT polarity (`ACh = +1`, `GABA/Glu = -1`), `log1p_row` normalization, layered synthetic connectome, and `--headless` runner
+- [x] Ported the entire real-time runtime to native **Rust** (`v1-python` preserved as git tag; event-driven CSR LIF at `~0.12 ms/frame`, pure-Rust vision, Win32 capture, `vigem-client` controller, 21 `cargo test` tests passing)
 
-### Phase 2 — v2 Real *Drosophila* Connectome Integration
+### Phase 2 — v2 Real *Drosophila* Connectome Integration *(Next)*
 **Goal:** Replace the synthetic graph with a real task-relevant subnetwork from **MaleCNS v1.0** (`neuprint-python`) or **FlyWire**.
 - Build `scripts/fetch_connectome.py` to query and cache a manageable subnetwork (~5k–25k neurons):
   - **Sensory:** Lobula columnar visual neurons (`LC4`, `LC6`, `LC10`, `LC16` — looming & object-tracking pathways).

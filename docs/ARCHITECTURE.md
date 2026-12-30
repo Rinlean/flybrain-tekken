@@ -4,36 +4,36 @@ This document explains how `flybrain-tekken` works today (v0), every bug/limitat
 
 ---
 
-## 1. Current v0 Architecture
+## 1. Current v1 Rust Architecture
 
 ```text
 [Tekken 8 Window]
-       │  (mss GDI capture, 60 Hz)
+       │  (Win32 BitBlt capture, 60 Hz)
        ▼
-vision/capture.py ──► vision/vision.py
-                         │  p_smoothed, o_smoothed, distance (3 scalars)
-                         │  p_delta, o_delta (damage events)
-                         ▼
-                    main.py (Sensory encoding + reward pulse)
-                         │  ext_input: float64[N]
-                         ▼
-connectome/connectome.py ──► sim/simulation.py (LIFNetwork.step)
-   sparse CSR W (N×N)    │  spikes: bool[N]
-                         │  motor_activity: float64[8] (EMA)
-                         ▼
-                    control/controller.py (TekkenController)
-                         │  vgamepad VX360Gamepad (ViGEmBus)
-                         ▼
-                    [Tekken 8 Input]
+src/capture.rs ──► src/vision.rs
+                      │  p_smoothed, o_smoothed, distance (3 scalars)
+                      │  p_delta, o_delta (damage events)
+                      ▼
+                   src/main.rs (Sensory encoding + reward pulse)
+                      │  ext_input: Vec<f64>
+                      ▼
+src/connectome.rs ──► src/sim.rs (Event-driven LIFNetwork::step, 16x substeps)
+   sparse CSR W (N×N) │  active_spikes: Vec<usize>
+                      │  motor_activity: [f64; 8] (EMA)
+                      ▼
+                   src/control.rs (TekkenController)
+                      │  vigem-client Xbox360Wired (ViGEmBus) + focus guard + F12
+                      ▼
+                   [Tekken 8 Input]
 ```
 
 ### Current Module Inventory
-- **`connectome/connectome.py`**: Dataclass `Connectome(neuron_ids, types, weights, id_to_index)`. Supports `load_from_csv()` and `build_synthetic_connectome()`.
-- **`sim/simulation.py`**: Point-neuron LIF model (`LIFNetwork`) using one sparse vector-matrix product per frame (`spikes @ W`).
-- **`vision/capture.py` & `vision/calibrate.py`**: `mss` screen capture + OpenCV `selectROI` calibration saved to `configs/regions.json`.
-- **`vision/vision.py`**: Column-wise HSV mask for health bars (`health_fraction`), EMA delta tracker (`HealthTracker`), and Otsu-threshold 2-contour centroid distance (`estimate_distance`).
-- **`control/controller.py`**: `vgamepad.VX360Gamepad` wrapper mapping 8 motor activities to left analog stick + X/Y/A/B.
-- **`main.py`**: Tight `while True` 60 Hz loop tying everything together.
+- **`src/connectome.rs`**: `CsrMatrix` + `Connectome` with `load_from_csv()` (Drosophila NT polarity: ACh `+`, GABA/Glu `-`, `log1p_row` normalization) and `build_synthetic_connectome()` (layered feedforward + reward pool).
+- **`src/sim.rs`**: Event-driven LIF model (`LIFNetwork`) iterating only over active spike indices per substep (16 substeps/frame, zero per-substep heap allocations) with EMA motor readout.
+- **`src/capture.rs` & `scripts/calibrate.py`**: `RegionsConfig` (`configs/regions.json`), `FrameCapture` trait, DPI awareness, and Win32 `BitBlt` region capture.
+- **`src/vision.rs`**: Pure-Rust BGRA→HSV anchored health-bar scanner (`health_fraction`), `HealthTracker`, and Otsu 2-blob distance heuristic (`estimate_distance`).
+- **`src/control.rs`**: `vigem-client` Xbox 360 virtual gamepad mapping 8 egocentric motor outputs to digital D-pad + X/Y/A/B, with P1/P2 side-flip, Win32 foreground focus guard, `F12` kill-switch, and `--headless` dry-run mode.
+- **`src/main.rs`**: `clap` CLI & 60 Hz real-time / `--headless` runner with `Ctrl+C` release-all and firing-rate/latency telemetry.
 
 ---
 
