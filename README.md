@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml/badge.svg)](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml)
 [![Progress](https://img.shields.io/badge/Core_Progress-60%25_(3%2F5_Phases)-brightgreen)](#project-progress)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-blue.svg)](LICENSE-MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#prerequisites)
 
@@ -159,9 +159,4 @@ cargo run --release -- --headless --steps 120
 
 ## License
 
-Dual-licensed under either of:
-
-- **[MIT License](LICENSE-MIT)**
-- **[Apache License, Version 2.0](LICENSE-APACHE)**
-
-at your option.
+Licensed under the **[MIT License](LICENSE)**.

@@ -5,7 +5,7 @@ All notable changes to `flybrain-tekken` are documented in this file.
 ## [Unreleased]
 
 ### Added
-- Dual MIT / Apache-2.0 open-source licensing (`LICENSE-MIT`, `LICENSE-APACHE`) and public `Cargo.toml` metadata.
+- MIT open-source license (`LICENSE`) and public `Cargo.toml` metadata.
 - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `cargo fmt`, `cargo clippy`, `cargo test`, and a headless release smoke test on Windows.
 - `CONTRIBUTING.md`, `CHANGELOG.md`, and `scripts/requirements.txt`.
 - Main `README.md` project progress bar, CLI reference table, troubleshooting guide, and MaleCNS v1.0 / FlyWire data attribution.

@@ -45,4 +45,4 @@ We use concise [Conventional Commits](https://www.conventionalcommits.org/):
 
 ## Licensing
 
-By contributing to `flybrain-tekken`, you agree that your contributions will be dual-licensed under both the [MIT License](LICENSE-MIT) and the [Apache License, Version 2.0](LICENSE-APACHE).
+By contributing to `flybrain-tekken`, you agree that your contributions will be licensed under the [MIT License](LICENSE).
