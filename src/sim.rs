@@ -1,0 +1,271 @@
+use crate::connectome::CsrMatrix;
+
+#[derive(Debug, Clone, Copy)]
+pub struct LIFParams {
+    pub tau_mem: f64,
+    pub v_rest: f64,
+    pub v_threshold: f64,
+    pub v_reset: f64,
+    pub refractory_steps: i32,
+    pub synaptic_gain: f64,
+    pub input_gain: f64,
+    pub substeps: usize,
+}
+
+impl Default for LIFParams {
+    fn default() -> Self {
+        Self {
+            tau_mem: 0.02,
+            v_rest: 0.0,
+            v_threshold: 1.0,
+            v_reset: 0.0,
+            refractory_steps: 2,
+            synaptic_gain: 1.0,
+            input_gain: 100.0,
+            substeps: 16,
+        }
+    }
+}
+
+pub struct LIFNetwork {
+    n: usize,
+    weights: CsrMatrix,
+    sensory_idx: Vec<usize>,
+    motor_idx: Vec<usize>,
+    params: LIFParams,
+
+    v: Vec<f64>,
+    refractory: Vec<i32>,
+    active_spikes: Vec<usize>,
+    next_spikes: Vec<usize>,
+    frame_spikes: Vec<bool>,
+    syn_input: Vec<f64>,
+    last_spike_count: usize,
+
+    motor_activity: Vec<f64>,
+    motor_ema_alpha: f64,
+}
+
+impl LIFNetwork {
+    pub fn new(
+        weights: CsrMatrix,
+        sensory_idx: Vec<usize>,
+        motor_idx: Vec<usize>,
+        params: LIFParams,
+    ) -> Self {
+        let n = weights.n;
+        let n_motor = motor_idx.len();
+        Self {
+            n,
+            weights,
+            sensory_idx,
+            motor_idx,
+            params,
+            v: vec![params.v_rest; n],
+            refractory: vec![0; n],
+            active_spikes: Vec::with_capacity(n / 8 + 1),
+            next_spikes: Vec::with_capacity(n / 8 + 1),
+            frame_spikes: vec![false; n],
+            syn_input: vec![0.0; n],
+            last_spike_count: 0,
+            motor_activity: vec![0.0; n_motor],
+            motor_ema_alpha: 0.3,
+        }
+    }
+
+    pub fn step(&mut self, dt: f64, external_input: Option<&[f64]>) -> &[bool] {
+        let p = self.params;
+        let substeps = p.substeps.max(1);
+        let sub_dt = dt / substeps as f64;
+        let inv_tau = 1.0 / p.tau_mem;
+
+        self.frame_spikes.fill(false);
+        let mut total_spikes = 0usize;
+
+        for _ in 0..substeps {
+            let has_syn = !self.active_spikes.is_empty();
+            if has_syn {
+                self.syn_input.fill(0.0);
+                for &pre in &self.active_spikes {
+                    let (cols, vals) = self.weights.row(pre);
+                    for (&post, &w) in cols.iter().zip(vals.iter()) {
+                        self.syn_input[post] += w * p.synaptic_gain;
+                    }
+                }
+            }
+
+            self.next_spikes.clear();
+
+            for i in 0..self.n {
+                let not_refractory = self.refractory[i] <= 0;
+                if self.refractory[i] > 0 {
+                    self.refractory[i] -= 1;
+                }
+                if not_refractory {
+                    let mut v = self.v[i];
+                    if has_syn {
+                        v += self.syn_input[i];
+                    }
+                    let drive = match external_input {
+                        Some(ext) if i < ext.len() => ext[i] * p.input_gain,
+                        _ => 0.0,
+                    };
+                    v += (-(v - p.v_rest) * inv_tau + drive) * sub_dt;
+
+                    if v >= p.v_threshold {
+                        self.v[i] = p.v_reset;
+                        self.refractory[i] = p.refractory_steps;
+                        self.frame_spikes[i] = true;
+                        self.next_spikes.push(i);
+                        total_spikes += 1;
+                    } else {
+                        self.v[i] = v;
+                    }
+                }
+            }
+
+            std::mem::swap(&mut self.active_spikes, &mut self.next_spikes);
+        }
+
+        self.last_spike_count = total_spikes;
+
+        for (m, &idx) in self.motor_idx.iter().enumerate() {
+            let s = if idx < self.n && self.frame_spikes[idx] {
+                1.0
+            } else {
+                0.0
+            };
+            self.motor_activity[m] =
+                self.motor_ema_alpha * s + (1.0 - self.motor_ema_alpha) * self.motor_activity[m];
+        }
+
+        &self.frame_spikes
+    }
+
+    pub fn last_spike_count(&self) -> usize {
+        self.last_spike_count
+    }
+
+    pub fn mean_firing_rate_hz(&self, dt: f64) -> f64 {
+        if self.n == 0 || dt <= 0.0 {
+            return 0.0;
+        }
+        self.last_spike_count as f64 / (self.n as f64 * dt)
+    }
+
+    pub fn inject_sensory(&self, values: &[f64]) -> Vec<f64> {
+        let mut ext = vec![0.0; self.n];
+        for (&idx, &val) in self.sensory_idx.iter().zip(values.iter()) {
+            if idx < self.n {
+                ext[idx] = val;
+            }
+        }
+        ext
+    }
+
+    pub fn reward_pulse(&self, reward_idx: &[usize], magnitude: f64, ext: &mut [f64]) {
+        for &idx in reward_idx {
+            if idx < ext.len() {
+                ext[idx] += magnitude;
+            }
+        }
+    }
+
+    pub fn read_motor(&self) -> &[f64] {
+        &self.motor_activity
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connectome::build_synthetic_connectome;
+
+    #[test]
+    fn test_refractory_blocks_exact_number_of_substeps() {
+        let w = CsrMatrix::empty(1);
+        let params = LIFParams {
+            refractory_steps: 2,
+            substeps: 1,
+            input_gain: 200.0,
+            tau_mem: 0.02,
+            ..Default::default()
+        };
+        let mut net = LIFNetwork::new(w, vec![0], vec![0], params);
+        let ext = [2.0];
+        let fired: Vec<bool> = (0..4)
+            .map(|_| net.step(1.0 / 60.0, Some(&ext))[0])
+            .collect();
+        assert_eq!(fired, vec![true, false, false, true]);
+    }
+
+    #[test]
+    fn test_substepping_propagates_multi_hop_within_frame() {
+        let w = CsrMatrix::new(3, &[(0, 1, 1.5), (1, 2, 1.5)]);
+        let params = LIFParams {
+            substeps: 16,
+            input_gain: 150.0,
+            synaptic_gain: 1.0,
+            tau_mem: 0.02,
+            ..Default::default()
+        };
+        let mut net = LIFNetwork::new(w, vec![0], vec![2], params);
+        let ext = net.inject_sensory(&[2.0]);
+        let spiked = net.step(1.0 / 60.0, Some(&ext));
+        assert!(spiked[0] && spiked[1] && spiked[2]);
+        assert!(net.mean_firing_rate_hz(1.0 / 60.0) > 0.0);
+    }
+
+    #[test]
+    fn test_default_params_and_zero_firing_rate() {
+        let params = LIFParams::default();
+        assert_eq!(params.substeps, 16);
+        let mut net = LIFNetwork::new(CsrMatrix::empty(4), vec![0], vec![3], params);
+        let spiked = net.step(1.0 / 60.0, None);
+        assert!(spiked.iter().all(|&s| !s));
+        assert_eq!(net.mean_firing_rate_hz(1.0 / 60.0), 0.0);
+        assert_eq!(net.mean_firing_rate_hz(0.0), 0.0);
+    }
+
+    #[test]
+    fn test_scattered_sensory_and_reward_indices() {
+        let s_idx = vec![1, 7, 15];
+        let r_idx = vec![2, 9];
+        let m_idx = vec![4, 12, 18, 19, 20, 21, 22, 23];
+        let net = LIFNetwork::new(CsrMatrix::empty(25), s_idx.clone(), m_idx, LIFParams::default());
+        let mut ext = net.inject_sensory(&[1.0, 2.0, 3.0]);
+        net.reward_pulse(&r_idx, -1.5, &mut ext);
+        assert_eq!(ext[1], 1.0);
+        assert_eq!(ext[7], 2.0);
+        assert_eq!(ext[15], 3.0);
+        assert_eq!(ext[2], -1.5);
+        assert_eq!(ext[9], -1.5);
+    }
+
+    #[test]
+    fn test_synthetic_connectome_stays_in_healthy_firing_band_and_decays() {
+        let conn = build_synthetic_connectome(2000, 40_000, 100, 8, 10, 0.3, 0).unwrap();
+        let s_idx = conn.indices_for_type_prefix("SENSORY");
+        let m_idx = conn.indices_for_type_prefix("MOTOR");
+        let n_s = s_idx.len();
+        let mut net = LIFNetwork::new(conn.weights, s_idx, m_idx, LIFParams::default());
+
+        let dt = 1.0 / 60.0;
+        let ext = net.inject_sensory(&vec![1.5; n_s]);
+        let mut rate_sum = 0.0;
+        for _ in 0..30 {
+            net.step(dt, Some(&ext));
+            rate_sum += net.mean_firing_rate_hz(dt);
+        }
+        let mean_hz = rate_sum / 30.0;
+        assert!(
+            (3.0..=60.0).contains(&mean_hz),
+            "Expected healthy firing rate, got {mean_hz:.2} Hz"
+        );
+
+        for _ in 0..15 {
+            net.step(dt, None);
+        }
+        assert!(net.mean_firing_rate_hz(dt) < 5.0);
+    }
+}
