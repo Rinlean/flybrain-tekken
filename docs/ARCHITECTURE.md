@@ -1,39 +1,39 @@
 # Architecture & Technical Deep-Dive
 
-This document explains how `flybrain-tekken` works today (v0), every bug/limitation found in the current scaffold, and the non-obvious neuroscience, computer-vision, and fighting-game engineering details that matter as the project scales.
+This document explains how `flybrain-tekken` works today (v2), the bugs/limitations fixed from the original v0 Python scaffold, and the non-obvious neuroscience, computer-vision, and fighting-game engineering details that matter as the project scales.
 
 ---
 
-## 1. Current v1 Rust Architecture
+## 1. Current v2 Rust Architecture
 
 ```text
-[Tekken 8 Window]
-       │  (Win32 BitBlt capture, 60 Hz)
+[MaleCNS v1.0 GCS Feather Tables]
+       │  (scripts/fetch_connectome.py -> data/neurons.csv, data/synapses.csv)
        ▼
-src/capture.rs ──► src/vision.rs
-                      │  p_smoothed, o_smoothed, distance (3 scalars)
-                      │  p_delta, o_delta (damage events)
-                      ▼
-                   src/main.rs (Sensory encoding + reward pulse)
-                      │  ext_input: Vec<f64>
-                      ▼
-src/connectome.rs ──► src/sim.rs (Event-driven LIFNetwork::step, 16x substeps)
-   sparse CSR W (N×N) │  active_spikes: Vec<usize>
-                      │  motor_activity: [f64; 8] (EMA)
-                      ▼
-                   src/control.rs (TekkenController)
-                      │  vigem-client Xbox360Wired (ViGEmBus) + focus guard + F12
-                      ▼
-                   [Tekken 8 Input]
+src/connectome.rs ──────────────────────────────────────────────────────┐
+   sparse CSR W (N×N) + NT polarity + L/R biological pools              │
+                                                                        ▼
+[Tekken 8 Window]                                              src/sim.rs (Event-Driven LIFNetwork)
+       │  (Win32 BitBlt capture, 60 Hz)                           16x substeps + impulse validator
+       ▼                                                                │
+src/capture.rs ──► src/vision.rs ──► src/main.rs ───────────────────────┘
+                      │  p_smoothed, o_smoothed, distance               │
+                      │  p_delta, o_delta (damage events)               ▼  motor_activity: [f64; 8] (EMA)
+                                                               src/control.rs (TekkenController)
+                                                                  vigem-client Xbox360Wired + focus guard + F12
+                                                                        │
+                                                                        ▼
+                                                                 [Tekken 8 Input]
 ```
 
 ### Current Module Inventory
-- **`src/connectome.rs`**: `CsrMatrix` + `Connectome` with `load_from_csv()` (Drosophila NT polarity: ACh `+`, GABA/Glu `-`, `log1p_row` normalization) and `build_synthetic_connectome()` (layered feedforward + reward pool).
-- **`src/sim.rs`**: Event-driven LIF model (`LIFNetwork`) iterating only over active spike indices per substep (16 substeps/frame, zero per-substep heap allocations) with EMA motor readout.
+- **`scripts/fetch_connectome.py`**: Downloads and caches official Janelia MaleCNS v1.0 flat-connectome Arrow Feather tables from public GCS (zero auth) and exports an 11,446-neuron / 330,104-synapse `LC*`/`CX`/`MB`/`DN*` + 1-hop bridge subnetwork to gitignored `data/neurons.csv` & `data/synapses.csv`.
+- **`src/connectome.rs`**: `CsrMatrix` + `Connectome` with `load_from_csv()` (Drosophila NT polarity: ACh `+`, GABA/Glu `-`, `log1p_row` normalization, optional `side` column, strict ID/weight validation), fixed-slot biological pool resolution (`resolve_pools()`), and `build_synthetic_connectome()`.
+- **`src/sim.rs`**: Event-driven LIF model (`LIFNetwork`) iterating only over active spike indices per substep (16 substeps/frame, zero per-substep heap allocations), EMA motor readout, and offline left/right `LC → DN` impulse-response validator (`validate_lc_dn_impulse()`).
 - **`src/capture.rs` & `scripts/calibrate.py`**: `RegionsConfig` (`configs/regions.json`), `FrameCapture` trait, DPI awareness, and Win32 `BitBlt` region capture.
 - **`src/vision.rs`**: Pure-Rust BGRA→HSV anchored health-bar scanner (`health_fraction`), `HealthTracker`, and Otsu 2-blob distance heuristic (`estimate_distance`).
 - **`src/control.rs`**: `vigem-client` Xbox 360 virtual gamepad mapping 8 egocentric motor outputs to digital D-pad + X/Y/A/B, with P1/P2 side-flip, Win32 foreground focus guard, `F12` kill-switch, and `--headless` dry-run mode.
-- **`src/main.rs`**: `clap` CLI & 60 Hz real-time / `--headless` runner with `Ctrl+C` release-all and firing-rate/latency telemetry.
+- **`src/main.rs`**: `clap` CLI (`--headless`, `--side p1|p2`, `--neurons`/`--synapses`, `--synaptic-gain`, `--validate-impulse`) & 60 Hz real-time runner with `Ctrl+C` release-all and firing-rate/latency telemetry.
 
 ---
 

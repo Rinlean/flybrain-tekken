@@ -29,9 +29,9 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 
 ### Phase 2 — v2 Real *Drosophila* Connectome Integration *(Complete)*
 **Goal:** Replace the synthetic graph with a real task-relevant subnetwork from **MaleCNS v1.0** (`neuprint-python`) or **FlyWire**.
-- [x] Built `scripts/fetch_connectome.py` to fetch/cache MaleCNS v1.0 public flat-connectome tables (GCS, zero auth) or optional `neuprint-python` API and export a connected 11,446-neuron / 330,104-synapse subnetwork (`LC4`/`LC6`/`LC10*`/`LC16`/`LPLC*`, `CX`, `KC`/`MBON`/`PAM`/`PPL`, `DN*`/`MDN`, plus 1-hop `LC → DN/CX` bridge interneurons).
-- [x] Applied **neurotransmitter polarity** (`ACh = +1`, `GABA/Glu = -1`), postsynaptic L1 `log1p` normalization, and `--neurons`/`--synapses`/`--synaptic-gain` Rust CLI loading with automatic biological pool resolution (`DNp09`, `MDN`, `DNa01`, `DNp01`, `DNa02`).
-- [x] Validated with offline `--validate-impulse` (`LC_L` vs `LC_R` -> `DN_L`/`DN_R` asymmetry shift `1.954`, `11.5 Hz` mean rate, `0.00 Hz` post-stimulus decay) and 60 Hz headless benchmark (`22.28 Hz` mean rate, `0.680 ms` mean / `0.939 ms` max per frame).
+- [x] Built `scripts/fetch_connectome.py` to fetch/cache MaleCNS v1.0 public flat-connectome tables (GCS, zero auth) and export a connected 11,446-neuron / 330,104-synapse subnetwork (`LC4`/`LC6`/`LC10*`/`LC16`/`LPLC*`, `CX`, `KC`/`MBON`/`PAM`/`PPL`, `DN*`/`MDN`, plus 1-hop `LC → DN/CX` bridge interneurons).
+- [x] Applied **neurotransmitter polarity** (`ACh = +1`, `GABA/Glu = -1`), postsynaptic L1 `log1p` normalization, and `--neurons`/`--synapses`/`--synaptic-gain` Rust CLI loading with fixed-slot biological pool resolution (`DNp09`, `MDN`, `DNa01`, `DNp01`, `DNa02`).
+- [x] Validated with offline `--validate-impulse` (`LC_L` vs `LC_R` -> `DN_L`/`DN_R` pool-normalized ipsilateral asymmetry shift `1.955`, `11.5 Hz` mean rate, `0.00 Hz` post-stimulus decay) and 60 Hz headless benchmark (`22.28 Hz` mean rate, `0.680 ms` mean / `0.939 ms` max per frame).
 
 ### Phase 3 — v3 Fly-Vision Front-End & Fighting-Game I/O *(Next)*
 **Goal:** Replace the broken Otsu blob heuristic with real visual motion & fighter-state perception.
