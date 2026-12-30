@@ -57,6 +57,9 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 - **Practice Mode Frame-Data HUD auto-labeler:** OCR Tekken 8's built-in Practice Mode frame-advantage overlay during `--record` so blocking moves in Practice auto-labels training clips with exact frame disadvantage.
 - **Working-memory interneurons (`sim.rs`):** Add a small pool of slow-decay interneurons (`tau_mem = 300–500 ms`) so string-starter detections stay active long enough to gate hit-2 ducking + `WS` launch CPGs.
 - **Frame-tight execution:** Replace single-neuron slow EMA with population spike-count readout across descending-neuron pools (`8–20` DNs/action) and add **CPG input buffering** aligned to Tekken 8's ~5–8 frame block-stun recovery buffer.
+- **High/Mid/Low & Throw defense:** Derive `low_threat`, `high_threat`, and `throw_break (1 / 2 / 1+2)` sensory channels from opponent pose keypoints so the fly can fuzzy-guard, block reactable lows, and tech throws.
+- **Tekken movement & situational awareness:** Add **KBD**, **dash-block**, and **sidestep-block** movement CPGs; detect `opponent_grounded` / `self_grounded` (okizeme) and wall proximity from pose + stage bounds; read the **Heat gauge** (anchored blue bar) and **Rage** state for Heat Burst/Smash and Rage Art decisions.
+- **Two-timescale "download" plasticity:** Pair a slow long-term checkpoint (your general style) with a fast match-local plasticity trace that adapts within a First-to-3 set when you repeat a flowchart.
 
 ---
 
