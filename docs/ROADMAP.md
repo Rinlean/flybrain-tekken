@@ -18,7 +18,7 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 ### Phase 0 — Synthetic Scaffold *(Complete)*
 - [x] Basic module layout (`connectome`, `sim`, `vision`, `control`, `main`)
 - [x] Synthetic 2,000-neuron LIF loop + `mss` capture + `vgamepad` output
-- [x] Initial architecture audit, roadmap, and private GitHub repository
+- [x] Initial architecture audit, roadmap, and GitHub repository setup
 
 ### Phase 1 — v1 Solid Foundation & Rust Port *(Complete)*
 - [x] Fixed v0 controller axes (egocentric digital D-pad + P1/P2 side flip), Tekken 8 focus guard, and `F12` kill-switch

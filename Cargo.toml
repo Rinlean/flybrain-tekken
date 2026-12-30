@@ -1,8 +1,13 @@
 [package]
 name = "flybrain-tekken"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Real-time Drosophila connectome spiking neural network playing Tekken 8"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Rinlean/flybrain-tekken"
+readme = "README.md"
+keywords = ["connectome", "drosophila", "spiking-neural-network", "tekken", "neuroscience"]
+categories = ["science", "simulation", "games"]
 
 [lib]
 name = "flybrain_tekken"

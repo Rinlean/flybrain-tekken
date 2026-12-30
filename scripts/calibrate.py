@@ -13,7 +13,7 @@ Usage:
     1. Launch Tekken 8, get into Practice mode against a dummy, pause on
        a frame where both health bars are visible.
     2. Alt-tab out (or run this from a second monitor) and run:
-         python vision/calibrate.py
+         python scripts/calibrate.py
     3. Drag a box over each region when prompted, press ENTER to confirm,
        ESC to skip.
 """

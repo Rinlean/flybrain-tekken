@@ -1,14 +1,39 @@
 # flybrain-tekken
 
-Wire a *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**) into a real-time leaky integrate-and-fire (LIF) spiking neural network in **Rust** and let its motor neurons play **Tekken 8** through a virtual Xbox 360 controller.
+[![CI](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml/badge.svg)](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml)
+[![Progress](https://img.shields.io/badge/Core_Progress-60%25_(3%2F5_Phases)-brightgreen)](#project-progress)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-blue.svg)](LICENSE-MIT)
+[![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](Cargo.toml)
+[![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#prerequisites)
 
-> **Status: v2 Real Connectome Integration** (experimental side project)
-> Runs end-to-end in native Rust on either the synthetic scaffold or a **real MaleCNS v1.0 *Drosophila* connectome** (11,446 neurons, 330,104 synapses, `~0.68 ms/frame` headless vs. `16.67 ms` 60 Hz budget, verified left/right `LC → DN` impulse-response asymmetry). The original Python v1 prototype is preserved at git tag `v1-python`.
+Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**) into a real-time leaky integrate-and-fire (LIF) spiking neural network in **Rust** and let its descending motor neurons play **Tekken 8** through a virtual Xbox 360 controller.
+
+> **Status: Phase 2 Complete — Real Connectome Integration** *(experimental side project)*
+> Runs end-to-end in native Rust on either the synthetic scaffold or a **real MaleCNS v1.0 *Drosophila* connectome** (11,446 neurons, 330,104 synapses, `~0.68 ms/frame` headless vs. the `16.67 ms` 60 Hz budget, with verified left/right `LC → DN` impulse-response lateralization). The original Python v1 prototype is preserved at git tag `v1-python`.
+
+---
+
+## Project Progress
+
+**Core Roadmap (Phases 0–4):** `██████████████████░░░░░░░░░░░░` **60%** (`3 / 5` core phases complete)
+
+| Phase | Milestone | Status | Highlights |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | Synthetic Scaffold | ✅ Complete | Initial Python prototype, module layout, architecture audit |
+| **Phase 1** | v1 Foundation & Rust Port | ✅ Complete | Event-driven CSR LIF (`16×` sub-stepping), pure-Rust vision, Win32 capture, `vigem-client` digital D-pad, focus guard + `F12` kill-switch |
+| **Phase 2** | Real *Drosophila* Connectome | ✅ Complete | MaleCNS v1.0 GCS fetcher, 11.4k-neuron / 330k-synapse `LC*/CX/MB/DN*` subnetwork, Dale's-law NT polarity, `--validate-impulse` |
+| **Phase 3** | Fly-Vision Front-End & I/O | 🔜 Next | Retinotopic optical-flow/looming encoder (`LC*`), optional side-switch tracker, DXGI capture upgrade, motor hold/tap & chord decoder |
+| **Phase 4** | R-STDP Memory & Live Telemetry | 📋 Planned | Mushroom Body (`KC → MBON`) R-STDP checkpoints, `--record`/`--imitate`, CPG combo motifs, 60 FPS `egui` neural dashboard |
+| **Phase 5** | Matchup Visual Cortex *(Optional)* | 🧪 Optional | Pose + temporal move classifier, Practice frame-data auto-labeler, working-memory interneurons, KBD/defense CPGs |
+
+See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full milestone breakdown and definition of done.
+
+---
 
 ## What This Project Is (and Isn't)
 
-- **Is:** A bio-inspired spiking-network experiment in the spirit of the viral *Drosophila*-plays-Doom / Mario hobbyist projects — exploring how real biological visual-to-motor circuitry (`LC*` → Central Complex → `DN*`) behaves when mapped to a 3D fighting game.
-- **Isn't:** A competitive Tekken AI, a matchup-training partner, or an online bot. Run strictly offline in **Practice / Versus CPU** mode.
+- **Is:** A bio-inspired spiking-network experiment in the spirit of *Drosophila*-plays-Doom/Mario projects — exploring how real biological visual-to-motor circuitry (`LC*` → Central Complex → `DN*`) behaves when mapped to a 3D fighting game.
+- **Isn't:** A competitive Tekken AI, a matchup-training partner, or an online bot. It never reads game memory or injects DLLs, and must be run **strictly offline** in **Practice / Versus CPU / Local Versus** mode.
 
 ## Pipeline Overview
 
@@ -22,42 +47,29 @@ flowchart LR
     CTRL --> T8
 ```
 
-## Repository Structure
-
-| Path | Role |
-| :--- | :--- |
-| `Cargo.toml` | Rust crate manifest (`flybrain-tekken`) |
-| `src/main.rs` | `clap` CLI & 60 Hz real-time / `--headless` closed loop with focus guard, `F12` kill-switch, and `Ctrl+C` release-all |
-| `src/connectome.rs` | Sparse CSR connectome container, CSV loader (`load_from_csv` with Drosophila NT polarity & `log1p_row` normalization), and synthetic layered generator |
-| `src/sim.rs` | Event-driven LIF simulator (`LIFNetwork`) with 16× sub-stepping (`~1 ms`), zero per-substep allocations, and motor EMA readout |
-| `src/vision.rs` | Pure-Rust BGRA→HSV anchored health-bar estimator, `HealthTracker` delta detector, and Otsu 2-blob distance heuristic |
-| `src/capture.rs` | `RegionsConfig` (`configs/regions.json`), `FrameCapture` trait, DPI awareness, and Win32 `BitBlt` region capture |
-| `src/control.rs` | Virtual Xbox 360 controller (`vigem-client` / ViGEmBus) mapping 8 egocentric motor outputs to digital D-pad + face buttons, plus `--headless` dry-run mode |
-| `tests/headless_cli.rs` | End-to-end headless CLI integration test |
-| `scripts/fetch_connectome.py` | Fetches & caches MaleCNS v1.0 flat-connectome tables (public GCS, no token required) and exports a 5k–25k `LC*/CX/MB/DN*` subnetwork to `data/neurons.csv` & `data/synapses.csv` |
-| `scripts/calibrate.py` | Lightweight ROI calibration helper that writes `configs/regions.json` (until Phase 4 `egui` UI) |
-| `docs/ARCHITECTURE.md` | Technical architecture, neuroscience & Tekken-specific engineering notes |
-| `docs/ROADMAP.md` | Phased roadmap from v1 Rust foundation to real connectome, vision upgrade, plasticity, and live telemetry |
-
-## Quickstart (v1 Rust Runtime)
+## Quickstart
 
 ### Prerequisites
-- Rust toolchain (`rustc` / `cargo`) on Windows
-- [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) installed once (required for live controller mode; not needed for `--headless` or `cargo test`)
-- Tekken 8 set to **Borderless Windowed** mode
+- **Rust toolchain** (`rustc` / `cargo`, edition 2021) — [install via rustup](https://rustup.rs/)
+- **Python 3.10+** *(optional, only needed for connectome fetching & ROI calibration)*:
+  ```bash
+  pip install -r scripts/requirements.txt
+  ```
+- **[ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases)** *(Windows only; required for live virtual controller mode, not needed for `--headless` or `cargo test`)*
+- **Tekken 8** set to **Borderless Windowed** mode *(required for live Win32 capture)*
 
-### Test & Headless Benchmark (No Tekken 8 or ViGEmBus Required)
+### 1. Test & Headless Benchmark (No Tekken 8 or ViGEmBus Required)
 ```bash
 cargo test
 cargo run --release -- --headless --steps 120
 ```
 
-### Real *Drosophila* Connectome (MaleCNS v1.0)
+### 2. Real *Drosophila* Connectome (MaleCNS v1.0)
 1. Fetch and export the sensorimotor subnetwork (`LC*` + `CX` + `MB` + `DN*` + 1-hop bridges) into gitignored `data/`:
    ```bash
    python scripts/fetch_connectome.py
    ```
-   *(Downloads public MaleCNS v1.0 Arrow Feather tables from Google Cloud Storage into `data/cache/` — no auth token required.)*
+   *(Downloads public Janelia MaleCNS v1.0 Arrow Feather tables from Google Cloud Storage into `data/cache/` — no auth token required.)*
 2. Validate left vs. right `LC → DN` impulse-response lateralization and firing-rate stability:
    ```bash
    cargo run --release -- --neurons data/neurons.csv --synapses data/synapses.csv --validate-impulse
@@ -68,9 +80,9 @@ cargo run --release -- --headless --steps 120
    cargo run --release -- --neurons data/neurons.csv --synapses data/synapses.csv --side p2
    ```
 
-### Live Mode (Offline Practice / Versus CPU)
+### 3. Live Mode (Offline Practice / Local Versus)
 1. Launch Tekken 8 → **Practice Mode** (so both health bars and both fighters are visible), then pause.
-2. Calibrate screen capture regions (one-time per resolution; writes gitignored `configs/regions.json`):
+2. Calibrate screen capture regions (one-time per monitor/resolution; writes gitignored `configs/regions.json`):
    ```bash
    python scripts/calibrate.py
    ```
@@ -82,10 +94,74 @@ cargo run --release -- --headless --steps 120
    ```bash
    cargo run --release -- --side p2
    ```
-   Press **F12** or **Ctrl+C** to stop and release all virtual controller inputs. Alt-tabbing out of Tekken 8 automatically releases all inputs until Tekken 8 regains focus (disable with `--no-focus-guard`).
+   Press **F12** or **Ctrl+C** to stop and immediately release all virtual controller inputs. Alt-tabbing out of Tekken 8 automatically releases all inputs until Tekken 8 regains focus (disable with `--no-focus-guard`).
+
+---
+
+## CLI Reference
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--headless` | `false` | Run with synthetic frames and dry-run controller (no Tekken 8 or ViGEmBus required) |
+| `--steps <N>` | `120` (headless) / infinite (live) | Number of 60 Hz frames to execute before exiting |
+| `--side <p1\|p2>` | `p1` | Which fighter side the flybrain controls (`p2` lets you fight it as P1 in Local Versus) |
+| `--no-focus-guard` | `false` | Disable the Tekken 8 foreground-window safety guard in live mode |
+| `--config <PATH>` | `configs/regions.json` | Path to calibrated screen-region JSON file |
+| `--neurons <PATH>` | *(synthetic)* | Path to exported connectome neurons CSV (`id,type,nt_type[,side]`; requires `--synapses`) |
+| `--synapses <PATH>` | *(synthetic)* | Path to exported connectome synapses CSV (`pre_id,post_id,weight`; requires `--neurons`) |
+| `--synaptic-gain <F64>` | `1.0` | Synaptic gain multiplier for LIF voltage integration |
+| `--validate-impulse` | `false` | Run offline left/right `LC → DN` impulse-response lateralization check and exit |
+
+---
+
+## Repository Structure
+
+| Path | Role |
+| :--- | :--- |
+| `Cargo.toml` | Rust crate manifest (`flybrain-tekken`) |
+| `src/main.rs` | `clap` CLI & 60 Hz real-time / `--headless` closed loop with focus guard, `F12` kill-switch, and `Ctrl+C` release-all |
+| `src/connectome.rs` | Sparse CSR connectome container, CSV loader (`load_from_csv` with *Drosophila* NT polarity & `log1p_row` normalization), and synthetic layered generator |
+| `src/sim.rs` | Event-driven LIF simulator (`LIFNetwork`) with `16×` sub-stepping (`~1 ms`), zero per-substep allocations, and motor EMA readout |
+| `src/vision.rs` | Pure-Rust BGRA→HSV anchored health-bar estimator, `HealthTracker` delta detector, and Otsu 2-blob distance heuristic |
+| `src/capture.rs` | `RegionsConfig` (`configs/regions.json`), `FrameCapture` trait, DPI awareness, and Win32 `BitBlt` region capture |
+| `src/control.rs` | Virtual Xbox 360 controller (`vigem-client` / ViGEmBus) mapping 8 egocentric motor outputs to digital D-pad + face buttons, plus `--headless` dry-run mode |
+| `tests/headless_cli.rs` | End-to-end headless CLI & CSV connectome integration tests |
+| `scripts/fetch_connectome.py` | Fetches & caches MaleCNS v1.0 flat-connectome tables (public GCS, no token required) and exports a 5k–25k `LC*/CX/MB/DN*` subnetwork to `data/neurons.csv` & `data/synapses.csv` |
+| `scripts/calibrate.py` | Lightweight ROI calibration helper that writes `configs/regions.json` (until Phase 4 `egui` UI) |
+| `scripts/requirements.txt` | Python dependencies for `fetch_connectome.py` and `calibrate.py` |
+| `docs/ARCHITECTURE.md` | Technical architecture, neuroscience & Tekken-specific engineering notes |
+| `docs/ROADMAP.md` | Phased roadmap from v1 Rust foundation to real connectome, vision upgrade, plasticity, and live telemetry |
+
+---
+
+## Troubleshooting
+
+- **Black capture / 0% HP readings:** Make sure Tekken 8 is running in **Borderless Windowed** mode (not Exclusive Fullscreen), then re-run `python scripts/calibrate.py`.
+- **ViGEmBus connection error:** Install the [ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases) and reboot if prompted. Use `--headless` to verify the simulator without ViGEmBus.
+- **No inputs sent in live mode:** The foreground focus guard only sends controller inputs while the Tekken 8 window is active. Click back into Tekken 8 (or pass `--no-focus-guard` for debugging).
+- **Windows DPI scaling mismatch:** Both `scripts/calibrate.py` and `src/capture.rs` enable per-monitor DPI awareness (`SetProcessDpiAwareness(2)`). If you change monitor resolution or Windows display scaling, re-run `python scripts/calibrate.py`.
+- **Connectome firing rate too low/high on custom exports:** Sweep `--synaptic-gain` (default `1.0`) while checking `--validate-impulse` to keep mean firing rates in the healthy `5–40 Hz` band.
+
+---
 
 ## Documentation
 
 - **[Architecture & Technical Gotchas](docs/ARCHITECTURE.md)** — Module breakdown, biological/simulation traps, and Tekken-specific engineering details.
 - **[Project Roadmap & Final Vision](docs/ROADMAP.md)** — Milestones from v1 Rust foundation to real connectome, vision upgrade, plasticity, and live neural visualizer.
+- **[Contributing Guide](CONTRIBUTING.md)** — Setup, verification checklist, and PR conventions.
+- **[Changelog](CHANGELOG.md)** — Release and milestone history.
 - **[Rust Port Design Spec](docs/superpowers/specs/2026-12-30-rust-port-design.md)** & **[Implementation Plan](docs/superpowers/plans/2026-12-30-rust-port.md)**.
+
+## Data Attribution & Disclaimer
+
+- **Connectome Data:** Real biological connectivity is fetched directly at runtime from the public **Janelia FlyEM MaleCNS v1.0** flat-connectome release on Google Cloud Storage (`flyem-male-cns/v1.0`). No connectome datasets are redistributed in this repository; please cite and follow the upstream [Janelia FlyEM / neuPrint](https://neuprint.janelia.org/) terms when using exported data.
+- **Fair Play & Trademarks:** *Tekken 8* is a trademark of Bandai Namco Entertainment Inc. This project is an unofficial, non-commercial educational experiment with no affiliation to Bandai Namco. Run strictly offline in Practice / Versus CPU / Local Versus mode.
+
+## License
+
+Dual-licensed under either of:
+
+- **[MIT License](LICENSE-MIT)**
+- **[Apache License, Version 2.0](LICENSE-APACHE)**
+
+at your option.

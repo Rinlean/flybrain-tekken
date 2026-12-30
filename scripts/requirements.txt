@@ -1,0 +1,12 @@
+# Python dependencies for helper scripts in scripts/
+# Install with: pip install -r scripts/requirements.txt
+
+# scripts/fetch_connectome.py (MaleCNS v1.0 GCS Feather fetcher & CSV exporter)
+pandas>=2.0
+pyarrow>=14.0
+requests>=2.31
+
+# scripts/calibrate.py (one-time ROI calibration helper)
+mss>=9.0
+numpy>=1.24
+opencv-python>=4.8
