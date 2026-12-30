@@ -1,0 +1,31 @@
+[package]
+name = "flybrain-tekken"
+version = "0.1.0"
+edition = "2021"
+description = "Real-time Drosophila connectome spiking neural network playing Tekken 8"
+
+[lib]
+name = "flybrain_tekken"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flybrain-tekken"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+ctrlc = "3"
+rand = { version = "0.8", features = ["small_rng"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+vigem-client = "0.1"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }

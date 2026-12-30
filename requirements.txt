@@ -1,7 +1,0 @@
-numpy
-scipy
-pandas
-opencv-python
-mss
-vgamepad
-neuprint-python
