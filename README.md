@@ -2,8 +2,8 @@
 
 Wire a *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**) into a real-time leaky integrate-and-fire (LIF) spiking neural network in **Rust** and let its motor neurons play **Tekken 8** through a virtual Xbox 360 controller.
 
-> **Status: v1 Rust Foundation** (experimental side project)
-> Runs end-to-end in native Rust on a **synthetic** 2,000-neuron connectome (`~0.12 ms/frame` headless vs. `16.67 ms` 60 Hz budget) with full `cargo test` coverage, ready for Phase 2 real connectome integration. The original Python v1 prototype is preserved at git tag `v1-python`.
+> **Status: v2 Real Connectome Integration** (experimental side project)
+> Runs end-to-end in native Rust on either the synthetic scaffold or a **real MaleCNS v1.0 *Drosophila* connectome** (11,446 neurons, 330,104 synapses, `~0.68 ms/frame` headless vs. `16.67 ms` 60 Hz budget, verified left/right `LC → DN` impulse-response asymmetry). The original Python v1 prototype is preserved at git tag `v1-python`.
 
 ## What This Project Is (and Isn't)
 
@@ -34,6 +34,7 @@ flowchart LR
 | `src/capture.rs` | `RegionsConfig` (`configs/regions.json`), `FrameCapture` trait, DPI awareness, and Win32 `BitBlt` region capture |
 | `src/control.rs` | Virtual Xbox 360 controller (`vigem-client` / ViGEmBus) mapping 8 egocentric motor outputs to digital D-pad + face buttons, plus `--headless` dry-run mode |
 | `tests/headless_cli.rs` | End-to-end headless CLI integration test |
+| `scripts/fetch_connectome.py` | Fetches & caches MaleCNS v1.0 flat-connectome tables (public GCS, no token required, or optional neuPrint API) and exports a 5k–25k `LC*/CX/MB/DN*` subnetwork to `data/neurons.csv` & `data/synapses.csv` |
 | `scripts/calibrate.py` | Lightweight ROI calibration helper that writes `configs/regions.json` (until Phase 4 `egui` UI) |
 | `docs/ARCHITECTURE.md` | Technical architecture, neuroscience & Tekken-specific engineering notes |
 | `docs/ROADMAP.md` | Phased roadmap from v1 Rust foundation to real connectome, vision upgrade, plasticity, and live telemetry |
@@ -50,6 +51,22 @@ flowchart LR
 cargo test
 cargo run --release -- --headless --steps 120
 ```
+
+### Real *Drosophila* Connectome (MaleCNS v1.0)
+1. Fetch and export the sensorimotor subnetwork (`LC*` + `CX` + `MB` + `DN*` + 1-hop bridges) into gitignored `data/`:
+   ```bash
+   python scripts/fetch_connectome.py
+   ```
+   *(Downloads public MaleCNS v1.0 Arrow Feather tables from Google Cloud Storage into `data/cache/` — no auth token required. Pass `--source neuprint` to query `male-cns:v1.0` via `neuprint-python` instead.)*
+2. Validate left vs. right `LC → DN` impulse-response lateralization and firing-rate stability:
+   ```bash
+   cargo run --release -- --neurons data/neurons.csv --synapses data/synapses.csv --validate-impulse
+   ```
+3. Run headless or live with the real connectome:
+   ```bash
+   cargo run --release -- --headless --neurons data/neurons.csv --synapses data/synapses.csv --steps 120
+   cargo run --release -- --neurons data/neurons.csv --synapses data/synapses.csv --side p2
+   ```
 
 ### Live Mode (Offline Practice / Versus CPU)
 1. Launch Tekken 8 → **Practice Mode** (so both health bars and both fighters are visible), then pause.

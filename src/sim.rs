@@ -1,4 +1,4 @@
-use crate::connectome::CsrMatrix;
+use crate::connectome::{Connectome, CsrMatrix};
 
 #[derive(Debug, Clone, Copy)]
 pub struct LIFParams {
@@ -176,6 +176,176 @@ impl LIFNetwork {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ImpulseTrialStats {
+    pub mean_rate_hz: f64,
+    pub decay_rate_hz: f64,
+    pub dn_left_spikes: usize,
+    pub dn_right_spikes: usize,
+    pub asymmetry: f64,
+    pub top_dn_types: Vec<(String, String, usize)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImpulseResponseReport {
+    pub left_lc_count: usize,
+    pub right_lc_count: usize,
+    pub left_dn_count: usize,
+    pub right_dn_count: usize,
+    pub left_stim: ImpulseTrialStats,
+    pub right_stim: ImpulseTrialStats,
+    pub asymmetry_shift: f64,
+    pub passed: bool,
+}
+
+fn run_impulse_trial(
+    conn: &Connectome,
+    params: LIFParams,
+    stim_idx: &[usize],
+    dn_left: &[usize],
+    dn_right: &[usize],
+    frames: usize,
+    stimulus_strength: f64,
+) -> ImpulseTrialStats {
+    let dt = 1.0 / 60.0;
+    let mut net = LIFNetwork::new(conn.weights.clone(), stim_idx.to_vec(), Vec::new(), params);
+    let ext = net.inject_sensory(&vec![stimulus_strength; stim_idx.len()]);
+
+    let mut rate_sum = 0.0;
+    let mut dn_left_spikes = 0usize;
+    let mut dn_right_spikes = 0usize;
+    let mut per_dn_counts: Vec<(usize, usize)> = dn_left
+        .iter()
+        .chain(dn_right.iter())
+        .map(|&idx| (idx, 0usize))
+        .collect();
+
+    for _ in 0..frames {
+        let spiked = net.step(dt, Some(&ext));
+        for &idx in dn_left {
+            if spiked[idx] {
+                dn_left_spikes += 1;
+            }
+        }
+        for &idx in dn_right {
+            if spiked[idx] {
+                dn_right_spikes += 1;
+            }
+        }
+        for (idx, count) in &mut per_dn_counts {
+            if spiked[*idx] {
+                *count += 1;
+            }
+        }
+        rate_sum += net.mean_firing_rate_hz(dt);
+    }
+
+    let decay_frames = 15usize;
+    let mut decay_tail_sum = 0.0;
+    for f in 0..decay_frames {
+        net.step(dt, None);
+        if f >= decay_frames - 5 {
+            decay_tail_sum += net.mean_firing_rate_hz(dt);
+        }
+    }
+
+    let total_dn = (dn_left_spikes + dn_right_spikes) as f64;
+    let asymmetry = if total_dn > 0.0 {
+        (dn_left_spikes as f64 - dn_right_spikes as f64) / total_dn
+    } else {
+        0.0
+    };
+
+    per_dn_counts.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    let top_dn_types = per_dn_counts
+        .into_iter()
+        .filter(|&(_, c)| c > 0)
+        .take(5)
+        .map(|(idx, c)| (conn.types[idx].clone(), conn.sides[idx].clone(), c))
+        .collect();
+
+    ImpulseTrialStats {
+        mean_rate_hz: rate_sum / frames.max(1) as f64,
+        decay_rate_hz: decay_tail_sum / 5.0,
+        dn_left_spikes,
+        dn_right_spikes,
+        asymmetry,
+        top_dn_types,
+    }
+}
+
+/// Offline biological impulse-response check: stimulate left vs. right `LC*` visual
+/// neurons independently and verify non-seizing firing rates plus measurable L/R `DN*` asymmetry.
+pub fn validate_lc_dn_impulse(
+    conn: &Connectome,
+    params: LIFParams,
+    frames: usize,
+    stimulus_strength: f64,
+) -> Result<ImpulseResponseReport, String> {
+    let mut left_lc = conn.indices_for_types(&["LC4", "LC6", "LC10", "LC16", "LPLC"], Some("L"));
+    let mut right_lc = conn.indices_for_types(&["LC4", "LC6", "LC10", "LC16", "LPLC"], Some("R"));
+    if left_lc.is_empty() || right_lc.is_empty() {
+        left_lc = conn.indices_for_types(&["LC"], Some("L"));
+        right_lc = conn.indices_for_types(&["LC"], Some("R"));
+    }
+    if left_lc.is_empty() || right_lc.is_empty() {
+        return Err(format!(
+            "Need both left and right LC* neurons with 'side' column (found L={}, R={})",
+            left_lc.len(),
+            right_lc.len()
+        ));
+    }
+
+    let left_dn = conn.indices_for_types(&["DN", "MDN"], Some("L"));
+    let right_dn = conn.indices_for_types(&["DN", "MDN"], Some("R"));
+    if left_dn.is_empty() || right_dn.is_empty() {
+        return Err(format!(
+            "Need both left and right DN*/MDN neurons with 'side' column (found L={}, R={})",
+            left_dn.len(),
+            right_dn.len()
+        ));
+    }
+
+    let left_stim = run_impulse_trial(
+        conn,
+        params,
+        &left_lc,
+        &left_dn,
+        &right_dn,
+        frames,
+        stimulus_strength,
+    );
+    let right_stim = run_impulse_trial(
+        conn,
+        params,
+        &right_lc,
+        &left_dn,
+        &right_dn,
+        frames,
+        stimulus_strength,
+    );
+
+    let asymmetry_shift = (left_stim.asymmetry - right_stim.asymmetry).abs();
+    let both_active = (left_stim.dn_left_spikes + left_stim.dn_right_spikes) > 0
+        && (right_stim.dn_left_spikes + right_stim.dn_right_spikes) > 0;
+    let healthy_rates = left_stim.mean_rate_hz > 0.0
+        && left_stim.mean_rate_hz <= 80.0
+        && right_stim.mean_rate_hz > 0.0
+        && right_stim.mean_rate_hz <= 80.0;
+    let passed = both_active && healthy_rates && asymmetry_shift >= 0.10;
+
+    Ok(ImpulseResponseReport {
+        left_lc_count: left_lc.len(),
+        right_lc_count: right_lc.len(),
+        left_dn_count: left_dn.len(),
+        right_dn_count: right_dn.len(),
+        left_stim,
+        right_stim,
+        asymmetry_shift,
+        passed,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +437,64 @@ mod tests {
             net.step(dt, None);
         }
         assert!(net.mean_firing_rate_hz(dt) < 5.0);
+    }
+
+    #[test]
+    fn test_validate_lc_dn_impulse_detects_bilateral_asymmetry() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!(
+            "flybrain_tekken_impulse_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+
+        // Bilateral mini-connectome: LC4(L) -> DNa01(L) excitatory + GABA cross-inhibition to R,
+        // and mirror-symmetric LC4(R) -> DNa01(R).
+        let mut n_csv = String::from("id,type,nt_type,side\n");
+        n_csv.push_str("1,LC4,ACH,L\n2,LC6,ACH,L\n3,LC4,ACH,R\n4,LC6,ACH,R\n");
+        n_csv.push_str("5,PVLP01,GABA,L\n6,PVLP01,GABA,R\n");
+        n_csv.push_str("10,DNa01,ACH,L\n11,DNa01,ACH,R\n12,DNp01,ACH,L\n13,DNp01,ACH,R\n");
+        n_csv.push_str("14,DNa02,ACH,L\n15,DNa02,ACH,R\n16,DNp09,ACH,L\n17,MDN,ACH,R\n");
+        fs::write(&neurons, n_csv).unwrap();
+
+        let s_csv = "\
+pre_id,post_id,weight
+1,10,120
+2,12,120
+1,5,100
+5,11,80
+3,11,120
+4,13,120
+3,6,100
+6,10,80
+";
+        fs::write(&synapses, s_csv).unwrap();
+
+        let conn = crate::connectome::load_from_csv(
+            &neurons,
+            &synapses,
+            None,
+            crate::connectome::NormalizeMode::Log1pRow,
+        )
+        .unwrap();
+        let pools = conn.resolve_pools().unwrap();
+        assert_eq!(pools.sensory.len(), 4);
+        assert_eq!(pools.motor.len(), 8);
+
+        let params = LIFParams {
+            synaptic_gain: 1.5,
+            ..LIFParams::default()
+        };
+        let report = validate_lc_dn_impulse(&conn, params, 20, 2.0).unwrap();
+        assert!(report.passed, "report: {report:?}");
+        assert!(report.left_stim.asymmetry > 0.5);
+        assert!(report.right_stim.asymmetry < -0.5);
+        assert!(report.asymmetry_shift > 1.0);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

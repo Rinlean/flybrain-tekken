@@ -113,9 +113,18 @@ impl CsrMatrix {
 }
 
 #[derive(Debug, Clone)]
+pub struct NeuronPools {
+    pub sensory: Vec<usize>,
+    pub motor: Vec<usize>,
+    pub reward: Vec<usize>,
+    pub motor_labels: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Connectome {
     pub neuron_ids: Vec<String>,
     pub types: Vec<String>,
+    pub sides: Vec<String>,
     pub weights: CsrMatrix,
     pub id_to_index: HashMap<String, usize>,
 }
@@ -131,6 +140,128 @@ impl Connectome {
             .enumerate()
             .filter_map(|(i, t)| t.starts_with(prefix).then_some(i))
             .collect()
+    }
+
+    pub fn indices_for_types(&self, prefixes: &[&str], side: Option<&str>) -> Vec<usize> {
+        self.types
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let type_ok = prefixes.iter().any(|p| t.starts_with(p));
+                let side_ok = match side {
+                    Some(s) => self.sides.get(i).is_some_and(|v| v.eq_ignore_ascii_case(s)),
+                    None => true,
+                };
+                (type_ok && side_ok).then_some(i)
+            })
+            .collect()
+    }
+
+    pub fn indices_for_exact_type(&self, exact_type: &str, side: Option<&str>) -> Vec<usize> {
+        self.types
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let type_ok = t == exact_type;
+                let side_ok = match side {
+                    Some(s) => self.sides.get(i).is_some_and(|v| v.eq_ignore_ascii_case(s)),
+                    None => true,
+                };
+                (type_ok && side_ok).then_some(i)
+            })
+            .collect()
+    }
+
+    /// Resolve `(sensory, motor[8], reward)` pools for either the synthetic scaffold
+    /// (`SENSORY`/`MOTOR`/`REWARD`) or a real Drosophila connectome (`LC*`/`DN*`/`PAM*`).
+    pub fn resolve_pools(&self) -> Result<NeuronPools, String> {
+        let syn_s = self.indices_for_type_prefix("SENSORY");
+        let syn_m = self.indices_for_type_prefix("MOTOR");
+        if !syn_s.is_empty() && syn_m.len() >= 8 {
+            let syn_r = self.indices_for_type_prefix("REWARD");
+            let labels = (0..syn_m.len()).map(|i| format!("MOTOR[{i}]")).collect();
+            return Ok(NeuronPools {
+                sensory: syn_s,
+                motor: syn_m,
+                reward: syn_r,
+                motor_labels: labels,
+            });
+        }
+
+        let mut sensory = self.indices_for_types(&["LC4", "LC6", "LC10", "LC16", "LPLC"], None);
+        if sensory.is_empty() {
+            sensory = self.indices_for_types(&["LC"], None);
+        }
+        if sensory.is_empty() {
+            return Err("No sensory neurons found (expected SENSORY or LC* types)".to_string());
+        }
+
+        let reward = self.indices_for_types(&["PAM", "PPL"], None);
+
+        // Preferred biological descending-neuron channel assignments for the 8 Tekken outputs:
+        // 0: approach, 1: retreat, 2: up/steer-L, 3: down/steer-R, 4..7: atk1..atk4
+        let preferred: &[(&str, Option<&str>)] = &[
+            ("DNp09", None),
+            ("MDN", None),
+            ("DNa01", Some("L")),
+            ("DNa01", Some("R")),
+            ("DNp01", Some("L")),
+            ("DNp01", Some("R")),
+            ("DNa02", Some("L")),
+            ("DNa02", Some("R")),
+        ];
+
+        let mut motor = Vec::with_capacity(8);
+        let mut motor_labels = Vec::with_capacity(8);
+        let mut used = HashSet::new();
+
+        for &(exact, side) in preferred {
+            let found = self
+                .indices_for_exact_type(exact, side)
+                .into_iter()
+                .find(|idx| !used.contains(idx));
+            if let Some(idx) = found {
+                used.insert(idx);
+                motor.push(idx);
+                let s = self.sides.get(idx).map(String::as_str).unwrap_or("");
+                motor_labels.push(if s.is_empty() {
+                    self.types[idx].clone()
+                } else {
+                    format!("{}({s})", self.types[idx])
+                });
+            }
+        }
+
+        if motor.len() < 8 {
+            for idx in self.indices_for_types(&["DN", "MDN"], None) {
+                if used.insert(idx) {
+                    motor.push(idx);
+                    let s = self.sides.get(idx).map(String::as_str).unwrap_or("");
+                    motor_labels.push(if s.is_empty() {
+                        self.types[idx].clone()
+                    } else {
+                        format!("{}({s})", self.types[idx])
+                    });
+                    if motor.len() == 8 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if motor.len() < 8 {
+            return Err(format!(
+                "Expected at least 8 motor/DN neurons, found only {}",
+                motor.len()
+            ));
+        }
+
+        Ok(NeuronPools {
+            sensory,
+            motor,
+            reward,
+            motor_labels,
+        })
     }
 }
 
@@ -156,9 +287,11 @@ pub fn load_from_csv(
         .position(|h| h.trim() == "type")
         .ok_or("neurons.csv missing required 'type' column")?;
     let nt_col = n_headers.iter().position(|h| h.trim() == "nt_type");
+    let side_col = n_headers.iter().position(|h| h.trim() == "side");
 
     let mut neuron_ids = Vec::new();
     let mut types = Vec::new();
+    let mut sides = Vec::new();
     let mut id_to_index = HashMap::new();
     let mut is_inhibitory = Vec::new();
 
@@ -167,6 +300,11 @@ pub fn load_from_csv(
         let nid = rec.get(id_col).unwrap_or("").trim().to_string();
         let ntype = rec.get(type_col).unwrap_or("").trim().to_string();
         let nt_str = nt_col.and_then(|c| rec.get(c)).unwrap_or("");
+        let side_str = side_col
+            .and_then(|c| rec.get(c))
+            .unwrap_or("")
+            .trim()
+            .to_ascii_uppercase();
 
         let inh = inhibitory_types.is_some_and(|set| set.contains(&ntype))
             || is_inhibitory_nt(nt_str);
@@ -175,6 +313,7 @@ pub fn load_from_csv(
         id_to_index.insert(nid.clone(), idx);
         neuron_ids.push(nid);
         types.push(ntype);
+        sides.push(side_str);
         is_inhibitory.push(inh);
     }
 
@@ -236,6 +375,7 @@ pub fn load_from_csv(
     Ok(Connectome {
         neuron_ids,
         types,
+        sides,
         weights,
         id_to_index,
     })
@@ -331,6 +471,7 @@ pub fn build_synthetic_connectome(
     Ok(Connectome {
         neuron_ids,
         types,
+        sides: vec![String::new(); n_neurons],
         weights,
         id_to_index,
     })

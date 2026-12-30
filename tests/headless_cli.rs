@@ -37,3 +37,87 @@ fn test_headless_cli_p2_mode() {
     assert!(stdout.contains("(P2)"), "stdout: {stdout}");
     assert!(stdout.contains("Completed 30 steps"), "stdout: {stdout}");
 }
+
+#[test]
+fn test_cli_csv_loading_and_validate_impulse() {
+    use std::fs;
+
+    let dir = std::env::temp_dir().join(format!(
+        "flybrain_tekken_cli_csv_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let neurons = dir.join("neurons.csv");
+    let synapses = dir.join("synapses.csv");
+
+    fs::write(
+        &neurons,
+        "\
+id,type,nt_type,side
+1,LC4,ACH,L
+2,LC6,ACH,R
+10,DNp09,ACH,L
+11,MDN,ACH,R
+12,DNa01,ACH,L
+13,DNa01,ACH,R
+14,DNp01,ACH,L
+15,DNp01,ACH,R
+16,DNa02,ACH,L
+17,DNa02,ACH,R
+",
+    )
+    .unwrap();
+    fs::write(
+        &synapses,
+        "pre_id,post_id,weight\n1,12,150\n1,14,150\n2,13,150\n2,15,150\n",
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_flybrain-tekken");
+
+    let val_out = Command::new(bin)
+        .args([
+            "--neurons",
+            neurons.to_str().unwrap(),
+            "--synapses",
+            synapses.to_str().unwrap(),
+            "--synaptic-gain",
+            "1.5",
+            "--validate-impulse",
+            "--steps",
+            "20",
+        ])
+        .output()
+        .expect("failed to run --validate-impulse");
+    assert!(
+        val_out.status.success(),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&val_out.stderr),
+        String::from_utf8_lossy(&val_out.stdout)
+    );
+    let val_stdout = String::from_utf8_lossy(&val_out.stdout);
+    assert!(val_stdout.contains("status: PASS"), "stdout: {val_stdout}");
+
+    let run_out = Command::new(bin)
+        .args([
+            "--headless",
+            "--neurons",
+            neurons.to_str().unwrap(),
+            "--synapses",
+            synapses.to_str().unwrap(),
+            "--steps",
+            "15",
+        ])
+        .output()
+        .expect("failed to run headless CSV mode");
+    assert!(
+        run_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    let run_stdout = String::from_utf8_lossy(&run_out.stdout);
+    assert!(run_stdout.contains("Completed 15 steps"), "stdout: {run_stdout}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

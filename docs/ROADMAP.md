@@ -27,16 +27,13 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 - [x] Added Drosophila NT polarity (`ACh = +1`, `GABA/Glu = -1`), `log1p_row` normalization, layered synthetic connectome, and `--headless` runner
 - [x] Ported the entire real-time runtime to native **Rust** (`v1-python` preserved as git tag; event-driven CSR LIF at `~0.12 ms/frame`, pure-Rust vision, Win32 capture, `vigem-client` controller, 21 `cargo test` tests passing)
 
-### Phase 2 — v2 Real *Drosophila* Connectome Integration *(Next)*
+### Phase 2 — v2 Real *Drosophila* Connectome Integration *(Complete)*
 **Goal:** Replace the synthetic graph with a real task-relevant subnetwork from **MaleCNS v1.0** (`neuprint-python`) or **FlyWire**.
-- Build `scripts/fetch_connectome.py` to query and cache a manageable subnetwork (~5k–25k neurons):
-  - **Sensory:** Lobula columnar visual neurons (`LC4`, `LC6`, `LC10`, `LC16` — looming & object-tracking pathways).
-  - **Interneurons:** Central Complex (`CX` — heading/steering) + Mushroom Body (`KC`/`MBON` — associative valence).
-  - **Motor:** Descending neurons (`DN*` — e.g., `DNa01`/`DNa02` steering, `DNp01` giant fiber escape/strike, `MDN` backward walk/retreat).
-- Apply **neurotransmitter polarity** (`ACh = +1`, `GABA/Glu = -1`) and **weight normalization** so the network operates in a stable, responsive regime.
-- Validate with an offline **impulse-response test** (stimulating left vs. right `LC` looming neurons produces measurable asymmetric `DN` steering/retreat activity).
+- [x] Built `scripts/fetch_connectome.py` to fetch/cache MaleCNS v1.0 public flat-connectome tables (GCS, zero auth) or optional `neuprint-python` API and export a connected 11,446-neuron / 330,104-synapse subnetwork (`LC4`/`LC6`/`LC10*`/`LC16`/`LPLC*`, `CX`, `KC`/`MBON`/`PAM`/`PPL`, `DN*`/`MDN`, plus 1-hop `LC → DN/CX` bridge interneurons).
+- [x] Applied **neurotransmitter polarity** (`ACh = +1`, `GABA/Glu = -1`), postsynaptic L1 `log1p` normalization, and `--neurons`/`--synapses`/`--synaptic-gain` Rust CLI loading with automatic biological pool resolution (`DNp09`, `MDN`, `DNa01`, `DNp01`, `DNa02`).
+- [x] Validated with offline `--validate-impulse` (`LC_L` vs `LC_R` -> `DN_L`/`DN_R` asymmetry shift `1.954`, `11.5 Hz` mean rate, `0.00 Hz` post-stimulus decay) and 60 Hz headless benchmark (`22.28 Hz` mean rate, `0.680 ms` mean / `0.939 ms` max per frame).
 
-### Phase 3 — v3 Fly-Vision Front-End & Fighting-Game I/O
+### Phase 3 — v3 Fly-Vision Front-End & Fighting-Game I/O *(Next)*
 **Goal:** Replace the broken Otsu blob heuristic with real visual motion & fighter-state perception.
 - **Retinotopic motion/looming encoder:** Compute fast downsampled optical flow / looming expansion on the `play_area` crop (left/right/center visual fields) and inject directly into matching left/right `LC*` visual neurons.
 - **Optional lightweight fighter tracker (ONNX):** Detect P1/P2 bounding boxes + current side (left/right) so egocentric `approach`/`retreat` stays correct after side-switches.

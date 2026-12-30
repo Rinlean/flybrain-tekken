@@ -16,6 +16,7 @@ venv/
 configs/regions.json
 
 # Exported connectome datasets (large local files from neuPrint / FlyWire)
+data/cache/
 data/*.csv
 data/*.parquet
 data/*.feather

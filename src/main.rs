@@ -10,11 +10,11 @@ use clap::{Parser, ValueEnum};
 use flybrain_tekken::capture::{
     enable_dpi_awareness, CapturedFrames, FrameCapture, RegionsConfig, Win32RegionCapture,
 };
-use flybrain_tekken::connectome::build_synthetic_connectome;
+use flybrain_tekken::connectome::{build_synthetic_connectome, load_from_csv, NormalizeMode};
 use flybrain_tekken::control::{
     is_kill_switch_pressed, is_tekken_focused, TekkenController, VK_F12,
 };
-use flybrain_tekken::sim::{LIFNetwork, LIFParams};
+use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFNetwork, LIFParams};
 use flybrain_tekken::vision::{estimate_distance, health_fraction, Anchor, Frame, HealthTracker};
 
 const TARGET_HZ: f64 = 60.0;
@@ -78,6 +78,22 @@ struct Args {
     /// Path to calibration regions JSON file
     #[arg(long, default_value = "configs/regions.json")]
     config: PathBuf,
+
+    /// Path to exported connectome neurons CSV (id,type,nt_type[,side])
+    #[arg(long, requires = "synapses")]
+    neurons: Option<PathBuf>,
+
+    /// Path to exported connectome synapses CSV (pre_id,post_id,weight)
+    #[arg(long, requires = "neurons")]
+    synapses: Option<PathBuf>,
+
+    /// Synaptic gain multiplier for LIF voltage integration
+    #[arg(long, default_value_t = 1.0)]
+    synaptic_gain: f64,
+
+    /// Run offline left/right LC -> DN impulse-response validation and exit
+    #[arg(long)]
+    validate_impulse: bool,
 }
 
 fn synthetic_frames(step_idx: usize) -> CapturedFrames {
@@ -137,14 +153,83 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     }
 
     println!("Loading connectome...");
-    let conn = build_synthetic_connectome(2000, 40_000, 100, 8, REWARD_NEURON_COUNT, 0.3, 0)
-        .map_err(|e| -> Box<dyn Error> { e.into() })?;
-    let sensory_idx = conn.indices_for_type_prefix("SENSORY");
-    let motor_idx = conn.indices_for_type_prefix("MOTOR");
-    let reward_idx = conn.indices_for_type_prefix("REWARD");
-    let n_sensory = sensory_idx.len();
+    let conn = match (&args.neurons, &args.synapses) {
+        (Some(n_path), Some(s_path)) => {
+            println!(
+                "Reading CSV connectome from {} and {}...",
+                n_path.display(),
+                s_path.display()
+            );
+            load_from_csv(n_path, s_path, None, NormalizeMode::Log1pRow)?
+        }
+        _ => build_synthetic_connectome(2000, 40_000, 100, 8, REWARD_NEURON_COUNT, 0.3, 0)
+            .map_err(|e| -> Box<dyn Error> { e.into() })?,
+    };
+    println!(
+        "Loaded connectome: {} neurons, {} synapses (synaptic_gain={:.2})",
+        conn.n_neurons(),
+        conn.weights.nnz(),
+        args.synaptic_gain
+    );
 
-    let mut net = LIFNetwork::new(conn.weights, sensory_idx, motor_idx, LIFParams::default());
+    let lif_params = LIFParams {
+        synaptic_gain: args.synaptic_gain,
+        ..LIFParams::default()
+    };
+
+    if args.validate_impulse {
+        let frames = args.steps.unwrap_or(30);
+        let report = validate_lc_dn_impulse(&conn, lif_params, frames, 2.0)
+            .map_err(|e| -> Box<dyn Error> { e.into() })?;
+        println!(
+            "Impulse-response validation ({frames} frames): LC(L={}, R={}) -> DN(L={}, R={})",
+            report.left_lc_count, report.right_lc_count, report.left_dn_count, report.right_dn_count
+        );
+        println!(
+            "  Left  LC stim: mean={:.2} Hz, decay={:.2} Hz | DN_L={} DN_R={} | asym={:+.3} | top={:?}",
+            report.left_stim.mean_rate_hz,
+            report.left_stim.decay_rate_hz,
+            report.left_stim.dn_left_spikes,
+            report.left_stim.dn_right_spikes,
+            report.left_stim.asymmetry,
+            report.left_stim.top_dn_types
+        );
+        println!(
+            "  Right LC stim: mean={:.2} Hz, decay={:.2} Hz | DN_L={} DN_R={} | asym={:+.3} | top={:?}",
+            report.right_stim.mean_rate_hz,
+            report.right_stim.decay_rate_hz,
+            report.right_stim.dn_left_spikes,
+            report.right_stim.dn_right_spikes,
+            report.right_stim.asymmetry,
+            report.right_stim.top_dn_types
+        );
+        println!(
+            "  Asymmetry shift: {:.3} | status: {}",
+            report.asymmetry_shift,
+            if report.passed { "PASS" } else { "FAIL" }
+        );
+        if !report.passed {
+            return Err("LC -> DN impulse-response validation failed".into());
+        }
+        return Ok(());
+    }
+
+    let pools = conn
+        .resolve_pools()
+        .map_err(|e| -> Box<dyn Error> { e.into() })?;
+    let sensory_idx = pools.sensory;
+    let motor_idx = pools.motor;
+    let reward_idx = pools.reward;
+    let n_sensory = sensory_idx.len();
+    println!(
+        "Resolved pools: sensory={}, motor={} ({}), reward={}",
+        n_sensory,
+        motor_idx.len(),
+        pools.motor_labels.join(", "),
+        reward_idx.len()
+    );
+
+    let mut net = LIFNetwork::new(conn.weights, sensory_idx, motor_idx, lif_params);
 
     let mut capture: Option<Box<dyn FrameCapture>> = if args.headless {
         None

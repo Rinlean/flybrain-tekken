@@ -1,3 +1,7 @@
-Put your exported connectome CSVs here (neurons.csv, synapses.csv) once
-you're pulling from neuPrint/MaleCNS or FlyWire -- see the main README's
-"Swapping in a real connectome" section.
+Exported connectome CSVs (`neurons.csv`, `synapses.csv`) and cached MaleCNS v1.0
+Arrow Feather tables (`cache/`) live here (all gitignored).
+
+Generate them with:
+```bash
+python scripts/fetch_connectome.py
+```
