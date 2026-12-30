@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """Fetch and export a task-relevant Drosophila sensorimotor connectome (5k-25k neurons).
 
-Default source (`gcs`): downloads and caches official Janelia MaleCNS v1.0 flat-connectome
-Arrow Feather tables from the public Google Cloud Storage bucket (no auth token required).
-
-Optional source (`neuprint`): queries `male-cns:v1.0` via `neuprint-python`
-(requires `NEUPRINT_APPLICATION_CREDENTIALS`).
+Downloads and caches official Janelia MaleCNS v1.0 flat-connectome Arrow Feather tables
+from the public Google Cloud Storage bucket (no auth token required).
 
 Outputs gitignored CSVs into `data/`:
   - `data/neurons.csv`  (id,type,nt_type,side,role)
@@ -15,7 +12,6 @@ Outputs gitignored CSVs into `data/`:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
@@ -80,18 +76,24 @@ def download_if_missing(url: str, dest: Path) -> Path:
         return dest
     tmp = dest.with_suffix(dest.suffix + ".part")
     print(f"[download] {url} -> {dest}")
-    with requests.get(url, stream=True, timeout=300) as resp:
-        resp.raise_for_status()
-        total = int(resp.headers.get("Content-Length", "0"))
-        done = 0
-        with open(tmp, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    f.write(chunk)
-                    done += len(chunk)
-        if total and done != total:
-            raise IOError(f"Incomplete download for {dest.name}: {done}/{total} bytes")
-    tmp.replace(dest)
+    try:
+        with requests.get(url, stream=True, timeout=300) as resp:
+            resp.raise_for_status()
+            encoded = bool(resp.headers.get("Content-Encoding"))
+            total = int(resp.headers.get("Content-Length", "0"))
+            done = 0
+            with open(tmp, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                    if chunk:
+                        f.write(chunk)
+                        done += len(chunk)
+            if not encoded and total and done != total:
+                raise IOError(f"Incomplete download for {dest.name}: {done}/{total} bytes")
+        tmp.replace(dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
     print(f"[download] saved {dest.name} ({done / 1e6:.1f} MB)")
     return dest
 
@@ -224,75 +226,9 @@ def fetch_from_gcs(
     return neurons, synapses
 
 
-def fetch_from_neuprint(min_weight: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-    token = os.environ.get("NEUPRINT_APPLICATION_CREDENTIALS")
-    if not token:
-        raise RuntimeError(
-            "NEUPRINT_APPLICATION_CREDENTIALS is not set. "
-            "Use default `--source gcs` (no token needed) or export your neuPrint token."
-        )
-    from neuprint import Client, NeuronCriteria as NC, fetch_adjacencies, fetch_neurons
-
-    client = Client("https://neuprint.janelia.org", dataset="male-cns:v1.0", token=token)
-    print("[neuprint] querying male-cns:v1.0 LC/CX/MB/DN neurons...")
-    criteria = NC(
-        status="Traced",
-        type=[
-            "LC4",
-            "LC6",
-            "LC10.*",
-            "LC16",
-            "LPLC.*",
-            "MBON.*",
-            "PAM.*",
-            "PPL.*",
-            "DN.*",
-            "MDN",
-        ],
-        regex=True,
-    )
-    n_df, _ = fetch_neurons(criteria, client=client)
-    body_ids = n_df["bodyId"].astype("int64").tolist()
-    _, conn_df = fetch_adjacencies(body_ids, body_ids, min_total_weight=min_weight, client=client)
-    conn_agg = (
-        conn_df.groupby(["bodyId_pre", "bodyId_post"], as_index=False)["weight"].sum()
-    )
-
-    nt_col = "consensusNt" if "consensusNt" in n_df.columns else "predictedNt"
-    neurons = pd.DataFrame(
-        {
-            "id": n_df["bodyId"].astype("int64").astype(str),
-            "type": n_df["type"].fillna("").astype(str),
-            "nt_type": [normalize_nt(v) for v in n_df.get(nt_col, [])],
-            "side": [
-                normalize_side(s, r)
-                for s, r in zip(
-                    n_df.get("somaSide", [None] * len(n_df)),
-                    n_df.get("rootSide", [None] * len(n_df)),
-                )
-            ],
-            "role": "neuprint",
-        }
-    )
-    synapses = pd.DataFrame(
-        {
-            "pre_id": conn_agg["bodyId_pre"].astype("int64").astype(str),
-            "post_id": conn_agg["bodyId_post"].astype("int64").astype(str),
-            "weight": conn_agg["weight"].astype("int64"),
-        }
-    )
-    return neurons, synapses
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Fetch and export a MaleCNS v1.0 Drosophila sensorimotor subnetwork to CSV."
-    )
-    parser.add_argument(
-        "--source",
-        choices=["gcs", "neuprint"],
-        default="gcs",
-        help="Data source: public MaleCNS v1.0 GCS flat-connectome (default) or neuPrint API.",
     )
     parser.add_argument(
         "--out-dir",
@@ -326,15 +262,12 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if args.source == "gcs":
-        neurons, synapses = fetch_from_gcs(
-            cache_dir=args.cache_dir,
-            min_weight=args.min_weight,
-            min_bridge_weight=args.min_bridge_weight,
-            max_bridge=args.max_bridge,
-        )
-    else:
-        neurons, synapses = fetch_from_neuprint(min_weight=args.min_weight)
+    neurons, synapses = fetch_from_gcs(
+        cache_dir=args.cache_dir,
+        min_weight=args.min_weight,
+        min_bridge_weight=args.min_bridge_weight,
+        max_bridge=args.max_bridge,
+    )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     n_path = args.out_dir / "neurons.csv"

@@ -249,9 +249,11 @@ fn run_impulse_trial(
         }
     }
 
-    let total_dn = (dn_left_spikes + dn_right_spikes) as f64;
-    let asymmetry = if total_dn > 0.0 {
-        (dn_left_spikes as f64 - dn_right_spikes as f64) / total_dn
+    let dn_l_rate = dn_left_spikes as f64 / dn_left.len().max(1) as f64;
+    let dn_r_rate = dn_right_spikes as f64 / dn_right.len().max(1) as f64;
+    let total_dn_rate = dn_l_rate + dn_r_rate;
+    let asymmetry = if total_dn_rate > 0.0 {
+        (dn_l_rate - dn_r_rate) / total_dn_rate
     } else {
         0.0
     };
@@ -325,14 +327,16 @@ pub fn validate_lc_dn_impulse(
         stimulus_strength,
     );
 
-    let asymmetry_shift = (left_stim.asymmetry - right_stim.asymmetry).abs();
+    let asymmetry_shift = left_stim.asymmetry - right_stim.asymmetry;
     let both_active = (left_stim.dn_left_spikes + left_stim.dn_right_spikes) > 0
         && (right_stim.dn_left_spikes + right_stim.dn_right_spikes) > 0;
     let healthy_rates = left_stim.mean_rate_hz > 0.0
         && left_stim.mean_rate_hz <= 80.0
         && right_stim.mean_rate_hz > 0.0
         && right_stim.mean_rate_hz <= 80.0;
-    let passed = both_active && healthy_rates && asymmetry_shift >= 0.10;
+    let clean_decay = left_stim.decay_rate_hz < 5.0 && right_stim.decay_rate_hz < 5.0;
+    let ipsilateral = left_stim.asymmetry > 0.0 && right_stim.asymmetry < 0.0;
+    let passed = both_active && healthy_rates && clean_decay && ipsilateral && asymmetry_shift >= 0.10;
 
     Ok(ImpulseResponseReport {
         left_lc_count: left_lc.len(),
@@ -494,6 +498,75 @@ pre_id,post_id,weight
         assert!(report.left_stim.asymmetry > 0.5);
         assert!(report.right_stim.asymmetry < -0.5);
         assert!(report.asymmetry_shift > 1.0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_validate_lc_dn_impulse_fails_on_crossed_wiring_and_seizure() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!(
+            "flybrain_tekken_impulse_fail_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+
+        // Crossed wiring: LC4(L) drives DNa01(R) and LC4(R) drives DNa01(L) -> must FAIL ipsilateral check.
+        fs::write(
+            &neurons,
+            "id,type,nt_type,side\n1,LC4,ACH,L\n2,LC4,ACH,R\n3,DNa01,ACH,L\n4,DNa01,ACH,R\n",
+        )
+        .unwrap();
+        fs::write(&synapses, "pre_id,post_id,weight\n1,4,150\n2,3,150\n").unwrap();
+
+        let conn = crate::connectome::load_from_csv(
+            &neurons,
+            &synapses,
+            None,
+            crate::connectome::NormalizeMode::Log1pRow,
+        )
+        .unwrap();
+        let params = LIFParams {
+            synaptic_gain: 1.5,
+            ..LIFParams::default()
+        };
+        let crossed = validate_lc_dn_impulse(&conn, params, 20, 2.0).unwrap();
+        assert!(
+            !crossed.passed,
+            "crossed L->R / R->L wiring must fail ipsilateral validation: {crossed:?}"
+        );
+
+        // Self-sustaining excitatory seizure ring (5 -> 6 -> 7 -> 5, length > refractory_steps) must FAIL decay check.
+        let mut n_csv = String::from("id,type,nt_type,side\n1,LC4,ACH,L\n2,LC4,ACH,R\n3,DNa01,ACH,L\n4,DNa01,ACH,R\n5,INTER,ACH,L\n6,INTER,ACH,L\n7,INTER,ACH,L\n");
+        for i in 8..=40 {
+            n_csv.push_str(&format!("{i},INTER,ACH,L\n"));
+        }
+        fs::write(&neurons, n_csv).unwrap();
+        fs::write(
+            &synapses,
+            "pre_id,post_id,weight\n1,3,150\n2,4,150\n1,5,150\n5,6,150\n6,7,150\n7,5,150\n",
+        )
+        .unwrap();
+        let seize_conn = crate::connectome::load_from_csv(
+            &neurons,
+            &synapses,
+            None,
+            crate::connectome::NormalizeMode::Log1pRow,
+        )
+        .unwrap();
+        let seize_params = LIFParams {
+            synaptic_gain: 2.5,
+            ..LIFParams::default()
+        };
+        let seized = validate_lc_dn_impulse(&seize_conn, seize_params, 20, 2.0).unwrap();
+        assert!(
+            seized.left_stim.decay_rate_hz >= 5.0 && !seized.passed,
+            "self-sustaining seizure after stimulus stops must fail validation: {seized:?}"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

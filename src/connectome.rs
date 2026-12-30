@@ -142,17 +142,29 @@ impl Connectome {
             .collect()
     }
 
+    fn side_matches(&self, idx: usize, side: Option<&str>) -> bool {
+        match side {
+            Some(s) => self.sides.get(idx).is_some_and(|v| v.eq_ignore_ascii_case(s)),
+            None => true,
+        }
+    }
+
+    fn format_neuron_label(&self, idx: usize) -> String {
+        let s = self.sides.get(idx).map(String::as_str).unwrap_or("");
+        if s.is_empty() {
+            self.types[idx].clone()
+        } else {
+            format!("{}({s})", self.types[idx])
+        }
+    }
+
     pub fn indices_for_types(&self, prefixes: &[&str], side: Option<&str>) -> Vec<usize> {
         self.types
             .iter()
             .enumerate()
             .filter_map(|(i, t)| {
                 let type_ok = prefixes.iter().any(|p| t.starts_with(p));
-                let side_ok = match side {
-                    Some(s) => self.sides.get(i).is_some_and(|v| v.eq_ignore_ascii_case(s)),
-                    None => true,
-                };
-                (type_ok && side_ok).then_some(i)
+                (type_ok && self.side_matches(i, side)).then_some(i)
             })
             .collect()
     }
@@ -161,14 +173,7 @@ impl Connectome {
         self.types
             .iter()
             .enumerate()
-            .filter_map(|(i, t)| {
-                let type_ok = t == exact_type;
-                let side_ok = match side {
-                    Some(s) => self.sides.get(i).is_some_and(|v| v.eq_ignore_ascii_case(s)),
-                    None => true,
-                };
-                (type_ok && side_ok).then_some(i)
-            })
+            .filter_map(|(i, t)| (t == exact_type && self.side_matches(i, side)).then_some(i))
             .collect()
     }
 
@@ -211,50 +216,48 @@ impl Connectome {
             ("DNa02", Some("R")),
         ];
 
-        let mut motor = Vec::with_capacity(8);
-        let mut motor_labels = Vec::with_capacity(8);
+        let mut slots: [Option<usize>; 8] = [None; 8];
         let mut used = HashSet::new();
 
-        for &(exact, side) in preferred {
-            let found = self
+        for (slot_idx, &(exact, side)) in preferred.iter().enumerate() {
+            if let Some(idx) = self
                 .indices_for_exact_type(exact, side)
                 .into_iter()
-                .find(|idx| !used.contains(idx));
-            if let Some(idx) = found {
+                .find(|idx| !used.contains(idx))
+            {
                 used.insert(idx);
-                motor.push(idx);
-                let s = self.sides.get(idx).map(String::as_str).unwrap_or("");
-                motor_labels.push(if s.is_empty() {
-                    self.types[idx].clone()
-                } else {
-                    format!("{}({s})", self.types[idx])
-                });
+                slots[slot_idx] = Some(idx);
             }
         }
 
-        if motor.len() < 8 {
-            for idx in self.indices_for_types(&["DN", "MDN"], None) {
-                if used.insert(idx) {
-                    motor.push(idx);
-                    let s = self.sides.get(idx).map(String::as_str).unwrap_or("");
-                    motor_labels.push(if s.is_empty() {
-                        self.types[idx].clone()
-                    } else {
-                        format!("{}({s})", self.types[idx])
-                    });
-                    if motor.len() == 8 {
-                        break;
-                    }
+        // Fill only missing slots without shifting assigned channels.
+        let mut fallbacks = self
+            .indices_for_types(&["DN", "MDN"], None)
+            .into_iter()
+            .filter(|idx| !used.contains(idx));
+        let mut missing_slots = 0usize;
+        for slot in &mut slots {
+            if slot.is_none() {
+                if let Some(idx) = fallbacks.next() {
+                    *slot = Some(idx);
+                    missing_slots += 1;
                 }
             }
         }
 
+        let motor: Vec<usize> = slots.into_iter().flatten().collect();
         if motor.len() < 8 {
             return Err(format!(
                 "Expected at least 8 motor/DN neurons, found only {}",
                 motor.len()
             ));
         }
+        if missing_slots > 0 {
+            eprintln!(
+                "[connectome] warning: {missing_slots} preferred DN channel(s) missing; backfilled in place"
+            );
+        }
+        let motor_labels = motor.iter().map(|&idx| self.format_neuron_label(idx)).collect();
 
         Ok(NeuronPools {
             sensory,
@@ -295,9 +298,16 @@ pub fn load_from_csv(
     let mut id_to_index = HashMap::new();
     let mut is_inhibitory = Vec::new();
 
-    for record in n_rdr.records() {
+    for (row_idx, record) in n_rdr.records().enumerate() {
         let rec = record?;
+        let row_num = row_idx + 2;
         let nid = rec.get(id_col).unwrap_or("").trim().to_string();
+        if nid.is_empty() {
+            return Err(format!("neurons.csv row {row_num}: empty neuron id").into());
+        }
+        if id_to_index.contains_key(&nid) {
+            return Err(format!("neurons.csv row {row_num}: duplicate neuron id '{nid}'").into());
+        }
         let ntype = rec.get(type_col).unwrap_or("").trim().to_string();
         let nt_str = nt_col.and_then(|c| rec.get(c)).unwrap_or("");
         let side_str = side_col
@@ -337,15 +347,22 @@ pub fn load_from_csv(
     let mut edges = Vec::new();
     let mut dropped = 0usize;
 
-    for record in s_rdr.records() {
+    for (row_idx, record) in s_rdr.records().enumerate() {
         let rec = record?;
+        let row_num = row_idx + 2;
         let pre = rec.get(pre_col).unwrap_or("").trim();
         let post = rec.get(post_col).unwrap_or("").trim();
         let (Some(&i), Some(&j)) = (id_to_index.get(pre), id_to_index.get(post)) else {
             dropped += 1;
             continue;
         };
-        let raw_w: f64 = rec.get(weight_col).unwrap_or("0").trim().parse()?;
+        let raw_str = rec.get(weight_col).unwrap_or("").trim();
+        let raw_w: f64 = raw_str
+            .parse()
+            .map_err(|e| format!("synapses.csv row {row_num}: invalid weight '{raw_str}': {e}"))?;
+        if !raw_w.is_finite() {
+            return Err(format!("synapses.csv row {row_num}: non-finite weight '{raw_str}'").into());
+        }
         let inh = is_inhibitory[i];
         let val = match normalize {
             NormalizeMode::Log1pRow => {
@@ -369,6 +386,8 @@ pub fn load_from_csv(
 
     let mut weights = CsrMatrix::new(n, &edges);
     if normalize == NormalizeMode::Log1pRow {
+        // shortcut: normalizes over retained subgraph in-degree (inflates sparse DNs);
+        // upgrade to pre-subsampling total in-degree normalization when calibrating live Phase 3 gameplay.
         weights.normalize_postsynaptic_l1(1.0);
     }
 
@@ -580,5 +599,90 @@ mod tests {
         }
         assert!(s_to_inter > 0);
         assert_eq!(m_to_s, 0);
+    }
+
+    #[test]
+    fn test_resolve_pools_preserves_channel_slots_when_preferred_dn_missing() {
+        let dir = temp_dir("slot_preserve");
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+        // Intentionally omit DNp09 (slot 0); MDN must stay in slot 1 (retreat), not shift to slot 0.
+        fs::write(
+            &neurons,
+            "\
+id,type,nt_type,side
+1,LC4,ACH,L
+10,MDN,ACH,R
+11,DNa01,ACH,L
+12,DNa01,ACH,R
+13,DNp01,ACH,L
+14,DNp01,ACH,R
+15,DNa02,ACH,L
+16,DNa02,ACH,R
+17,DNp03,ACH,L
+",
+        )
+        .unwrap();
+        fs::write(&synapses, "pre_id,post_id,weight\n1,10,50\n").unwrap();
+
+        let conn = load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).unwrap();
+        let pools = conn.resolve_pools().unwrap();
+        assert_eq!(pools.motor.len(), 8);
+        assert!(
+            pools.motor_labels[1].starts_with("MDN"),
+            "MDN must remain in slot 1 (retreat), got {:?}",
+            pools.motor_labels
+        );
+        assert!(
+            pools.motor_labels[0].starts_with("DNp03"),
+            "missing slot 0 should be backfilled with fallback DN, got {:?}",
+            pools.motor_labels
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_from_csv_rejects_duplicate_or_empty_ids() {
+        let dir = temp_dir("dup_empty_id");
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+        fs::write(&synapses, "pre_id,post_id,weight\n").unwrap();
+
+        fs::write(&neurons, "id,type,nt_type\n1,LC4,ACH\n1,LC6,ACH\n").unwrap();
+        assert!(
+            load_from_csv(&neurons, &synapses, None, NormalizeMode::None).is_err(),
+            "duplicate neuron ID must error"
+        );
+
+        fs::write(&neurons, "id,type,nt_type\n,LC4,ACH\n").unwrap();
+        assert!(
+            load_from_csv(&neurons, &synapses, None, NormalizeMode::None).is_err(),
+            "empty neuron ID must error"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_from_csv_rejects_non_finite_weights() {
+        let dir = temp_dir("nan_weight");
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+        fs::write(&neurons, "id,type,nt_type\n1,LC4,ACH\n2,DNp01,ACH\n").unwrap();
+
+        fs::write(&synapses, "pre_id,post_id,weight\n1,2,nan\n").unwrap();
+        assert!(
+            load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).is_err(),
+            "NaN weight must error"
+        );
+
+        fs::write(&synapses, "pre_id,post_id,weight\n1,2,inf\n").unwrap();
+        assert!(
+            load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).is_err(),
+            "infinite weight must error"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

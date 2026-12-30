@@ -140,6 +140,14 @@ fn synthetic_frames(step_idx: usize) -> CapturedFrames {
 }
 
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
+    if !args.synaptic_gain.is_finite() || args.synaptic_gain <= 0.0 {
+        return Err(format!(
+            "--synaptic-gain must be finite and > 0.0, got {}",
+            args.synaptic_gain
+        )
+        .into());
+    }
+
     let max_steps = args
         .steps
         .or_else(|| if args.headless { Some(120) } else { None });
@@ -179,6 +187,9 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
 
     if args.validate_impulse {
         let frames = args.steps.unwrap_or(30);
+        if frames == 0 {
+            return Err("--steps must be >= 1 for --validate-impulse".into());
+        }
         let report = validate_lc_dn_impulse(&conn, lif_params, frames, 2.0)
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
         println!(

@@ -121,3 +121,38 @@ id,type,nt_type,side
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_cli_rejects_invalid_synaptic_gain_and_zero_steps() {
+    let bin = env!("CARGO_BIN_EXE_flybrain-tekken");
+
+    for bad_gain in ["-1.0", "0.0", "nan", "inf"] {
+        let out = Command::new(bin)
+            .args([
+                "--headless",
+                "--steps",
+                "5",
+                &format!("--synaptic-gain={bad_gain}"),
+            ])
+            .output()
+            .expect("failed to invoke binary");
+        assert!(
+            !out.status.success(),
+            "expected failure for --synaptic-gain={bad_gain}, got success"
+        );
+    }
+
+    let zero_steps = Command::new(bin)
+        .args(["--validate-impulse", "--steps", "0"])
+        .output()
+        .expect("failed to invoke binary");
+    assert!(
+        !zero_steps.status.success(),
+        "expected failure for --validate-impulse --steps 0"
+    );
+    let stderr = String::from_utf8_lossy(&zero_steps.stderr);
+    assert!(
+        stderr.contains("--steps"),
+        "expected clear --steps error message, got: {stderr}"
+    );
+}
