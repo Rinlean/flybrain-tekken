@@ -61,6 +61,10 @@ cargo run --release -- --headless --steps 120
    ```bash
    cargo run --release
    ```
+   To play as **P1** and fight the flybrain on **P2** in Local Versus (without editing `configs/regions.json`):
+   ```bash
+   cargo run --release -- --side p2
+   ```
    Press **F12** or **Ctrl+C** to stop and release all virtual controller inputs. Alt-tabbing out of Tekken 8 automatically releases all inputs until Tekken 8 regains focus (disable with `--no-focus-guard`).
 
 ## Documentation

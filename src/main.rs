@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use flybrain_tekken::capture::{
     enable_dpi_awareness, CapturedFrames, FrameCapture, RegionsConfig, Win32RegionCapture,
@@ -21,6 +21,38 @@ const TARGET_HZ: f64 = 60.0;
 const FRAME_DT: f64 = 1.0 / TARGET_HZ;
 const REWARD_NEURON_COUNT: usize = 10;
 
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// Bot controls Player 1 (left health bar, facing right)
+    P1,
+    /// Bot controls Player 2 (right health bar, facing left)
+    P2,
+}
+
+impl Side {
+    fn facing_right(self) -> bool {
+        matches!(self, Side::P1)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Side::P1 => "P1",
+            Side::P2 => "P2",
+        }
+    }
+}
+
+/// Extract `(bot_health_fraction, opponent_health_fraction)` without requiring
+/// `configs/regions.json` to be swapped between P1 and P2.
+fn extract_health_fractions(frames: &CapturedFrames, side: Side) -> (f64, f64) {
+    let left_frac = health_fraction(&frames.player_health, Anchor::Left, 0.3, 2);
+    let right_frac = health_fraction(&frames.opponent_health, Anchor::Right, 0.3, 2);
+    match side {
+        Side::P1 => (left_frac, right_frac),
+        Side::P2 => (right_frac, left_frac),
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "flybrain-tekken",
@@ -34,6 +66,10 @@ struct Args {
     /// Number of frames to run (defaults to 120 in --headless mode, infinite in live mode)
     #[arg(long)]
     steps: Option<usize>,
+
+    /// Which fighter side the flybrain controls (use `p2` to fight it as P1 in Local Versus)
+    #[arg(long, value_enum, default_value_t = Side::P1)]
+    side: Side,
 
     /// Disable Tekken 8 foreground-window focus guard in live mode
     #[arg(long)]
@@ -128,11 +164,15 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
 
     if args.headless {
         println!(
-            "Running headless for {} steps...",
+            "Running headless ({}) for {} steps...",
+            args.side.label(),
             max_steps.unwrap_or(0)
         );
     } else {
-        println!("Starting live loop. Press F12 or Ctrl+C to stop.");
+        println!(
+            "Starting live loop ({}). Press F12 or Ctrl+C to stop.",
+            args.side.label()
+        );
     }
 
     let mut step_idx = 0usize;
@@ -167,8 +207,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             None => synthetic_frames(step_idx),
         };
 
-        let p_frac = health_fraction(&frames.player_health, Anchor::Left, 0.3, 2);
-        let o_frac = health_fraction(&frames.opponent_health, Anchor::Right, 0.3, 2);
+        let (p_frac, o_frac) = extract_health_fractions(&frames, args.side);
         let distance = estimate_distance(&frames.play_area);
 
         let (p_smoothed, p_delta) = player_hp.update(p_frac);
@@ -199,7 +238,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         net.step(FRAME_DT, Some(&ext_input));
         let motor_activity = net.read_motor();
         controller
-            .apply_motor_activity(motor_activity, true)
+            .apply_motor_activity(motor_activity, args.side.facing_right())
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
 
         let elapsed = t0.elapsed();
@@ -239,5 +278,70 @@ fn main() {
     if let Err(err) = run(args) {
         eprintln!("Error: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar_frame(cols: usize, anchor: Anchor) -> Frame {
+        let mut bgra = vec![0u8; 100 * 10 * 4];
+        for y in 0..10 {
+            let range = match anchor {
+                Anchor::Left => 0..cols,
+                Anchor::Right => (100 - cols)..100,
+            };
+            for x in range {
+                bgra[(y * 100 + x) * 4 + 1] = 255;
+            }
+        }
+        Frame::new(100, 10, bgra)
+    }
+
+    #[test]
+    fn test_p2_mode_swaps_health_bars_and_flips_facing() {
+        let frames = CapturedFrames {
+            player_health: bar_frame(100, Anchor::Left),
+            opponent_health: bar_frame(40, Anchor::Right),
+            play_area: Frame::new(16, 16, vec![0u8; 16 * 16 * 4]),
+        };
+
+        let (p1_self, p1_opp) = extract_health_fractions(&frames, Side::P1);
+        assert!((p1_self - 1.0).abs() < 0.02);
+        assert!((p1_opp - 0.4).abs() < 0.02);
+        assert!(Side::P1.facing_right());
+
+        let (p2_self, p2_opp) = extract_health_fractions(&frames, Side::P2);
+        assert!((p2_self - 0.4).abs() < 0.02);
+        assert!((p2_opp - 1.0).abs() < 0.02);
+        assert!(!Side::P2.facing_right());
+    }
+
+    #[test]
+    fn test_p2_mode_tracks_right_bar_damage_as_self_damage() {
+        let mut bot_hp = HealthTracker::new(0.5);
+        let mut opp_hp = HealthTracker::new(0.5);
+
+        let full = CapturedFrames {
+            player_health: bar_frame(100, Anchor::Left),
+            opponent_health: bar_frame(100, Anchor::Right),
+            play_area: Frame::new(16, 16, vec![0u8; 16 * 16 * 4]),
+        };
+        let (s0, o0) = extract_health_fractions(&full, Side::P2);
+        bot_hp.update(s0);
+        opp_hp.update(o0);
+
+        // Right bar (P2) takes damage; left bar (P1) stays full
+        let p2_hit = CapturedFrames {
+            player_health: bar_frame(100, Anchor::Left),
+            opponent_health: bar_frame(60, Anchor::Right),
+            play_area: Frame::new(16, 16, vec![0u8; 16 * 16 * 4]),
+        };
+        let (s1, o1) = extract_health_fractions(&p2_hit, Side::P2);
+        let (_, self_delta) = bot_hp.update(s1);
+        let (_, opp_delta) = opp_hp.update(o1);
+        assert!(self_delta < -0.02);
+        assert_eq!(opp_delta, 0.0);
     }
 }
