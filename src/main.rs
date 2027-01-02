@@ -155,9 +155,13 @@ struct Args {
     #[arg(long)]
     cpg_out: Option<PathBuf>,
 
-    /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI
+    /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI (default when launched with no arguments)
     #[arg(long)]
     ui: bool,
+
+    /// Force terminal CLI mode instead of launching the desktop UI
+    #[arg(long)]
+    cli: bool,
 
     /// Run offline left/right LC -> DN impulse-response validation and exit
     #[arg(long)]
@@ -360,7 +364,8 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     }
 
     let side: EngineSide = args.side.into();
-    if args.ui {
+    let launch_ui = args.ui || (std::env::args_os().len() <= 1 && !args.cli);
+    if launch_ui {
         let ui_cfg = EngineConfig {
             headless: args.headless,
             side,
@@ -375,6 +380,10 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             homeostatic_lambda: args.homeostatic_lambda,
             checkpoint_path: args.checkpoint,
             prior_checkpoint_path: args.prior,
+            record_path: args.record,
+            cpg_bank_path: args.cpg_bank,
+            enable_default_cpg: args.enable_cpg,
+            enable_pose_defense: args.enable_pose_defense,
             max_steps: None,
             pace_headless: true,
             ..EngineConfig::default()

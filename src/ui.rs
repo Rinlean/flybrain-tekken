@@ -11,10 +11,12 @@ use crate::capture::{
     enable_dpi_awareness, grab_desktop_snapshot, CaptureBackend, Region, RegionsConfig,
 };
 use crate::control::{is_tekken_focused, MotorState};
+use crate::cpg::CpgBank;
 use crate::engine::{
-    ConnectomeSource, EngineConfig, EngineHandle, RasterLayer, Side, TelemetrySnapshot, FRAME_DT,
-    RASTER_HISTORY, RASTER_NEURONS, TRACE_HISTORY,
+    load_connectome_from_source, ConnectomeSource, EngineConfig, EngineHandle, RasterLayer, Side,
+    TelemetrySnapshot, FRAME_DT, RASTER_HISTORY, RASTER_NEURONS, TRACE_HISTORY,
 };
+use crate::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
 use crate::vision::{Frame, OPTIC_GRID_H, OPTIC_GRID_W};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +132,12 @@ pub struct FlybrainApp {
     train_rstdp: bool,
     learning_rate: f64,
     checkpoint_path: String,
+    enable_cpg: bool,
+    enable_pose_defense: bool,
+    record_gameplay: bool,
+    recording_path: String,
+    prior_path: String,
+    cpg_path: String,
 
     // Running simulation handle + cached snapshot
     engine: Option<EngineHandle>,
@@ -137,8 +145,9 @@ pub struct FlybrainApp {
     last_focus_check: Instant,
     tekken_focused: bool,
 
-    // Background connectome fetch status
+    // Background task status (connectome fetch, imitation prior, CPG extraction)
     fetch_status: Arc<Mutex<Option<String>>>,
+    training_status: Arc<Mutex<Option<String>>>,
 
     // Interactive ROI calibrator state
     calib_target: RoiTarget,
@@ -178,6 +187,18 @@ impl FlybrainApp {
             .checkpoint_path
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_else(|| "data/flybrain.ckpt.json".to_string());
+        let recording_path = initial
+            .record_path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "data/human_rec.json".to_string());
+        let prior_path = initial
+            .prior_checkpoint_path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "configs/prior.json".to_string());
+        let cpg_path = initial
+            .cpg_bank_path
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "configs/cpg.json".to_string());
 
         Self {
             active_tab: ActiveTab::Dashboard,
@@ -193,11 +214,18 @@ impl FlybrainApp {
             train_rstdp: initial.train_rstdp,
             learning_rate: initial.learning_rate,
             checkpoint_path,
+            enable_cpg: initial.enable_default_cpg || PathBuf::from(&cpg_path).exists(),
+            enable_pose_defense: initial.enable_pose_defense,
+            record_gameplay: false,
+            recording_path,
+            prior_path,
+            cpg_path,
             engine: None,
             snapshot: TelemetrySnapshot::default(),
             last_focus_check: Instant::now() - Duration::from_secs(1),
             tekken_focused: false,
             fetch_status: Arc::new(Mutex::new(None)),
+            training_status: Arc::new(Mutex::new(None)),
             calib_target: RoiTarget::PlayerHealth,
             calib_texture: None,
             calib_img_dims: (0, 0),
@@ -226,6 +254,25 @@ impl FlybrainApp {
         } else {
             Some(PathBuf::from(self.checkpoint_path.trim()))
         };
+        let prior_candidate = PathBuf::from(self.prior_path.trim());
+        let prior_checkpoint_path =
+            if !self.prior_path.trim().is_empty() && prior_candidate.exists() {
+                Some(prior_candidate)
+            } else {
+                None
+            };
+        let record_path = if self.record_gameplay && !self.recording_path.trim().is_empty() {
+            Some(PathBuf::from(self.recording_path.trim()))
+        } else {
+            None
+        };
+        let cpg_candidate = PathBuf::from(self.cpg_path.trim());
+        let cpg_bank_path =
+            if self.enable_cpg && !self.cpg_path.trim().is_empty() && cpg_candidate.exists() {
+                Some(cpg_candidate)
+            } else {
+                None
+            };
 
         EngineConfig {
             headless: self.headless,
@@ -238,6 +285,11 @@ impl FlybrainApp {
             train_rstdp: self.train_rstdp,
             learning_rate: self.learning_rate,
             checkpoint_path,
+            prior_checkpoint_path,
+            record_path,
+            cpg_bank_path,
+            enable_default_cpg: self.enable_cpg,
+            enable_pose_defense: self.enable_pose_defense,
             max_steps: None,
             pace_headless: true,
             ..EngineConfig::default()
@@ -303,6 +355,77 @@ impl FlybrainApp {
                 }
                 Err(err) => format!("Failed to launch python: {err}"),
             };
+            let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(msg);
+        });
+    }
+
+    fn spawn_imitation_training(&self) {
+        let status = Arc::clone(&self.training_status);
+        let rec_path = PathBuf::from(self.recording_path.trim());
+        let prior_out = PathBuf::from(self.prior_path.trim());
+        let source = if self.use_malecns {
+            ConnectomeSource::Csv {
+                neurons: PathBuf::from(&self.neurons_path),
+                synapses: PathBuf::from(&self.synapses_path),
+            }
+        } else {
+            ConnectomeSource::Synthetic
+        };
+        let lr = self.learning_rate;
+        let gain = self.synaptic_gain;
+        {
+            let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some("Training imitation prior from recording...".to_string());
+        }
+        thread::spawn(move || {
+            let msg = (|| -> Result<String, Box<dyn Error>> {
+                let conn = load_connectome_from_source(&source)?;
+                let rec = RecordingFile::load(&rec_path)?;
+                let rep = train_imitation_prior(
+                    &conn,
+                    &rec,
+                    ImitationConfig {
+                        epochs: 3,
+                        learning_rate: lr,
+                        synaptic_gain: gain,
+                        homeostatic_lambda: 0.02,
+                    },
+                    &prior_out,
+                )?;
+                Ok(format!(
+                    "Prior saved to {} ({:.1}% -> {:.1}% agreement)",
+                    prior_out.display(),
+                    rep.initial_action_agreement * 100.0,
+                    rep.final_action_agreement * 100.0
+                ))
+            })()
+            .unwrap_or_else(|e| format!("Imitation failed: {e}"));
+            let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some(msg);
+        });
+    }
+
+    fn spawn_cpg_extraction(&self) {
+        let status = Arc::clone(&self.training_status);
+        let rec_path = PathBuf::from(self.recording_path.trim());
+        let cpg_out = PathBuf::from(self.cpg_path.trim());
+        {
+            let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some("Extracting CPG motifs from recording...".to_string());
+        }
+        thread::spawn(move || {
+            let msg = (|| -> Result<String, Box<dyn Error>> {
+                let rec = RecordingFile::load(&rec_path)?;
+                let bank = CpgBank::extract_from_recording(&rec, 2, 6);
+                bank.save(&cpg_out)?;
+                Ok(format!(
+                    "Extracted {} motifs -> {}",
+                    bank.motifs.len(),
+                    cpg_out.display()
+                ))
+            })()
+            .unwrap_or_else(|e| format!("CPG extraction failed: {e}"));
             let mut guard = status.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(msg);
         });
@@ -466,6 +589,37 @@ impl FlybrainApp {
                 if let Some(handle) = self.engine.as_ref() {
                     handle.request_save_checkpoint(PathBuf::from(self.checkpoint_path.trim()));
                 }
+            }
+
+            ui.separator();
+            ui.strong("Combat, Recording & Imitation");
+            ui.add_enabled_ui(!is_running, |ui| {
+                ui.checkbox(&mut self.enable_cpg, "Additive CPG Motifs");
+                ui.checkbox(&mut self.enable_pose_defense, "Pose Defense Reflexes");
+                ui.checkbox(&mut self.record_gameplay, "Record Gameplay (on Stop)");
+            });
+            let has_rec = PathBuf::from(self.recording_path.trim()).exists();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(has_rec && !is_running, egui::Button::new("Train Prior"))
+                    .clicked()
+                {
+                    self.spawn_imitation_training();
+                }
+                if ui
+                    .add_enabled(has_rec && !is_running, egui::Button::new("Extract CPG"))
+                    .clicked()
+                {
+                    self.spawn_cpg_extraction();
+                }
+            });
+            if let Some(msg) = self
+                .training_status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+            {
+                ui.label(egui::RichText::new(msg).small().weak());
             }
 
             ui.separator();
