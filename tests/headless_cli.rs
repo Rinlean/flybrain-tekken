@@ -207,3 +207,80 @@ fn test_cli_rstdp_training_and_checkpoint_persistence() {
 
     let _ = std::fs::remove_file(&ckpt);
 }
+
+#[test]
+fn test_cli_record_imitate_and_prior_training() {
+    let dir = std::env::temp_dir().join(format!(
+        "flybrain_tekken_cli_imitate_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rec = dir.join("rec.json");
+    let prior = dir.join("prior.json");
+
+    let bin = env!("CARGO_BIN_EXE_flybrain-tekken");
+    let out1 = Command::new(bin)
+        .args([
+            "--headless",
+            "--steps",
+            "40",
+            "--record",
+            rec.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run --record");
+    assert!(
+        out1.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    assert!(rec.exists(), "expected recording file");
+
+    let out2 = Command::new(bin)
+        .args([
+            "--imitate",
+            rec.to_str().unwrap(),
+            "--imitate-epochs",
+            "2",
+            "--checkpoint",
+            prior.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run --imitate");
+    assert!(
+        out2.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    assert!(
+        stdout2.contains("Offline imitation complete:"),
+        "stdout: {stdout2}"
+    );
+    assert!(prior.exists(), "expected imitated prior checkpoint");
+
+    // Live/headless R-STDP using the imitated prior checkpoint
+    let out3 = Command::new(bin)
+        .args([
+            "--headless",
+            "--steps",
+            "30",
+            "--train",
+            "--prior",
+            prior.to_str().unwrap(),
+            "--homeostatic-lambda",
+            "0.05",
+            "--fast-lr",
+            "0.2",
+        ])
+        .output()
+        .expect("failed to run --train --prior");
+    assert!(
+        out3.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out3.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

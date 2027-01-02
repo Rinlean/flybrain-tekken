@@ -1,8 +1,10 @@
 use std::error::Error;
 
+use serde::{Deserialize, Serialize};
+
 pub const VK_F12: i32 = 0x7B;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MotorState {
     pub dpad_left: bool,
     pub dpad_right: bool,

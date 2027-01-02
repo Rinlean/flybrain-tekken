@@ -73,6 +73,18 @@ impl LIFNetwork {
         }
     }
 
+    /// Reset membrane voltages, refractory counters, and motor EMA while preserving synaptic weights.
+    pub fn reset_state(&mut self) {
+        self.v.fill(self.params.v_rest);
+        self.refractory.fill(0);
+        self.active_spikes.clear();
+        self.next_spikes.clear();
+        self.frame_spikes.fill(false);
+        self.syn_input.fill(0.0);
+        self.last_spike_count = 0;
+        self.motor_activity.fill(0.0);
+    }
+
     pub fn step(&mut self, dt: f64, external_input: Option<&[f64]>) -> &[bool] {
         let p = self.params;
         let substeps = p.substeps.max(1);

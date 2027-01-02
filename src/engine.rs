@@ -16,6 +16,9 @@ use crate::connectome::{
 use crate::control::{
     is_kill_switch_pressed, is_tekken_focused, MotorState, TekkenController, VK_F12,
 };
+use crate::imitation::{
+    poll_human_keyboard_motor_state, RecordedFrame, RecordedVisual, RecordingFile,
+};
 use crate::plasticity::{
     DopamineConfig, DopamineShaper, PlasticityConfig, PlasticityEngine, PlasticityStats,
 };
@@ -73,6 +76,7 @@ pub struct EngineConfig {
     pub homeostatic_lambda: f64,
     pub checkpoint_path: Option<PathBuf>,
     pub prior_checkpoint_path: Option<PathBuf>,
+    pub record_path: Option<PathBuf>,
     pub round_timeout_secs: Option<f64>,
     pub max_steps: Option<usize>,
     /// Pace headless loops to real-time 60 Hz (true for live GUI preview, false for CLI benchmarks).
@@ -95,6 +99,7 @@ impl Default for EngineConfig {
             homeostatic_lambda: 0.02,
             checkpoint_path: None,
             prior_checkpoint_path: None,
+            record_path: None,
             round_timeout_secs: None,
             max_steps: None,
             pace_headless: true,
@@ -544,6 +549,10 @@ pub fn run_engine_loop(
     let mut stopped_by_f12 = false;
     let mut sensory_values = vec![0.0f64; n_sensory];
     let mut round_elapsed_secs = 0.0f64;
+    let mut recording = config
+        .record_path
+        .as_ref()
+        .map(|_| RecordingFile::new(config.side.label()));
 
     while !stop_flag.load(Ordering::SeqCst) && config.max_steps.is_none_or(|limit| step_idx < limit)
     {
@@ -644,6 +653,22 @@ pub fn run_engine_loop(
             )
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
 
+        if let Some(rec) = recording.as_mut() {
+            let recorded_motor = if config.headless {
+                motor_state
+            } else {
+                poll_human_keyboard_motor_state().unwrap_or(motor_state)
+            };
+            rec.frames.push(RecordedFrame {
+                step: step_idx,
+                facing_right: cur_side.facing_right(),
+                self_hp: p_smoothed,
+                opp_hp: o_smoothed,
+                visual: RecordedVisual::from(&visual),
+                motor: recorded_motor,
+            });
+        }
+
         let elapsed = t0.elapsed();
         let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
         latency_sum_ms += elapsed_ms;
@@ -722,6 +747,10 @@ pub fn run_engine_loop(
     }
 
     controller.release_all();
+
+    if let (Some(rec_path), Some(rec)) = (config.record_path.as_ref(), recording.as_ref()) {
+        rec.save(rec_path)?;
+    }
 
     if let Some(ckpt_path) = config.checkpoint_path.as_ref() {
         if config.train_rstdp

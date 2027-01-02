@@ -10,6 +10,7 @@ use flybrain_tekken::engine::{
     load_connectome_from_source, run_engine_loop, ConnectomeSource, EngineConfig,
     LiveControlUpdates, Side as EngineSide, TelemetrySnapshot, FRAME_DT,
 };
+use flybrain_tekken::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
 use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFParams};
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +116,18 @@ struct Args {
     #[arg(long)]
     prior: Option<PathBuf>,
 
+    /// Record gameplay (visual features, HP, and motor inputs) to a JSON file for --imitate / CPG extraction
+    #[arg(long)]
+    record: Option<PathBuf>,
+
+    /// Train offline biological imitation prior from a recorded gameplay JSON file and save to --checkpoint
+    #[arg(long)]
+    imitate: Option<PathBuf>,
+
+    /// Number of offline imitation epochs (used with --imitate)
+    #[arg(long, default_value_t = 3)]
+    imitate_epochs: usize,
+
     /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI
     #[arg(long)]
     ui: bool,
@@ -213,6 +226,39 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if let Some(rec_path) = args.imitate.as_ref() {
+        let out_ckpt = args
+            .checkpoint
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("configs/imitation_prior.json"));
+        println!("Loading connectome and recording for offline --imitate...");
+        let conn = load_connectome_from_source(&source)?;
+        let recording = RecordingFile::load(rec_path)?;
+        let report = train_imitation_prior(
+            &conn,
+            &recording,
+            ImitationConfig {
+                epochs: args.imitate_epochs.max(1),
+                learning_rate: args.learning_rate,
+                synaptic_gain: args.synaptic_gain,
+                homeostatic_lambda: args.homeostatic_lambda,
+            },
+            &out_ckpt,
+        )?;
+        println!(
+            "Offline imitation complete: {} frames x {} epochs | {} ({} synapses) | agreement {:.1}% -> {:.1}% | mean_|dw|={:.5} | saved prior checkpoint to {}",
+            recording.frames.len(),
+            report.epochs,
+            report.plastic_label,
+            report.plastic_synapses,
+            report.initial_action_agreement * 100.0,
+            report.final_action_agreement * 100.0,
+            report.mean_abs_weight_delta,
+            out_ckpt.display()
+        );
+        return Ok(());
+    }
+
     let side: EngineSide = args.side.into();
     if args.ui {
         let ui_cfg = EngineConfig {
@@ -274,6 +320,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         homeostatic_lambda: args.homeostatic_lambda,
         checkpoint_path: args.checkpoint,
         prior_checkpoint_path: args.prior,
+        record_path: args.record.clone(),
         max_steps,
         pace_headless: false,
         ..EngineConfig::default()
