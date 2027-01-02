@@ -11,6 +11,7 @@ use flybrain_tekken::engine::{
     load_connectome_from_source, run_engine_loop, ConnectomeSource, EngineConfig,
     LiveControlUpdates, Side as EngineSide, TelemetrySnapshot, FRAME_DT,
 };
+use flybrain_tekken::eval::{run_evaluation_benchmark, EvalConfig};
 use flybrain_tekken::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
 use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFParams};
 
@@ -152,6 +153,22 @@ struct Args {
     /// Run offline left/right LC -> DN impulse-response validation and exit
     #[arg(long)]
     validate_impulse: bool,
+
+    /// Run the Phase 4 offline 10-round evaluation harness across Active CPU, Stand-Guard Dummy, and Repeating Flowchart opponents
+    #[arg(long)]
+    eval_benchmark: bool,
+
+    /// Rounds per matchup for --eval-benchmark
+    #[arg(long, default_value_t = 10)]
+    eval_rounds: usize,
+
+    /// Frames per round for --eval-benchmark
+    #[arg(long, default_value_t = 240)]
+    eval_frames: usize,
+
+    /// Optional JSON output path for --eval-benchmark report
+    #[arg(long)]
+    eval_out: Option<PathBuf>,
 }
 
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
@@ -187,6 +204,29 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         },
         _ => ConnectomeSource::Synthetic,
     };
+
+    if args.eval_benchmark {
+        println!("Running Phase 4 offline evaluation harness...");
+        let conn = load_connectome_from_source(&source)?;
+        let report = run_evaluation_benchmark(
+            &conn,
+            EvalConfig {
+                rounds: args.eval_rounds.max(2),
+                frames_per_round: args.eval_frames.max(30),
+                synaptic_gain: args.synaptic_gain,
+                learning_rate: args.learning_rate,
+                fast_learning_rate: args.fast_lr,
+                homeostatic_lambda: args.homeostatic_lambda,
+            },
+            args.prior.as_deref(),
+        )?;
+        print!("{}", report.format_table());
+        if let Some(out_path) = args.eval_out.as_ref() {
+            report.save(out_path)?;
+            println!("Saved evaluation report to {}", out_path.display());
+        }
+        return Ok(());
+    }
 
     if args.validate_impulse {
         let frames = args.steps.unwrap_or(30);

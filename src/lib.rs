@@ -3,6 +3,7 @@ pub mod connectome;
 pub mod control;
 pub mod cpg;
 pub mod engine;
+pub mod eval;
 pub mod imitation;
 pub mod plasticity;
 pub mod sim;

@@ -4,6 +4,13 @@ All notable changes to `flybrain-tekken` are documented in this file.
 
 ## [Unreleased]
 
+### Added — Phase 4 (Part 2): Anti-Stall Two-Timescale R-STDP, Imitation Prior, Additive CPG & Eval Harness
+- **Anti-stall & balanced dopamine shaping (`DopamineShaper` in `src/plasticity.rs`):** Adds a neutral stagnation negative-dopamine drip (`-0.12/s` after `6.0 s` without HP change), balanced dealt/taken rewards (`+1.6` / `-1.4`), and negative timeout penalties (`-1.0`).
+- **Two-timescale Mushroom Body plasticity + `w_prior` homeostatic pull (`src/plasticity.rs`):** Splits plastic `KC -> MBON` synapses into persistent slow weights with soft homeostatic decay toward `w_prior` (`--homeostatic-lambda`, biological KL regularization) plus fast match-local within-set offsets (`--fast-lr`), with v2 checkpoint serialization (v1 backward-compatible) and `--prior`.
+- **"Learn From Me" recording & offline imitation (`src/imitation.rs`, `--record`, `--imitate`, `--imitate-epochs`):** Captures `(visual, HP, motor)` trajectories and trains `KC -> MBON` (or `INTER -> MOTOR`) weights offline via Dale's-law-preserving supervised Hebbian updates, exporting a v2 checkpoint initialized as `w_prior`.
+- **Additive CPG motor motifs (`src/cpg.rs`, `--cpg-bank`, `--enable-cpg`, `--extract-cpg`, `--cpg-out`):** Layers short `DN*`-triggered Tekken punish/poke bursts additively over all 8 raw egocentric motor channels (never macro-only), with automatic recurring-burst extraction from recordings and instant looming-block cancellation.
+- **Phase 4 offline evaluation harness (`src/eval.rs`, `--eval-benchmark`, `--eval-rounds`, `--eval-frames`, `--eval-out`):** Compares `(a)` synthetic baseline, `(b)` frozen connectome, and `(c)` adaptive connectome + two-timescale R-STDP + additive CPG across Active CPU, Stand-Guard Practice Dummy, and Repeating-Flowchart opponents, reporting 1st-half vs. 2nd-half adaptation trends, timeout/stagnation rate, whiff ratio, and latency.
+
 ## [0.4.0] — Phase 4 (Part 1): Native `egui` Desktop App & Mushroom Body R-STDP
 
 ### Added

@@ -284,3 +284,37 @@ fn test_cli_record_imitate_and_prior_training() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn test_cli_eval_benchmark_and_json_report() {
+    let report_path = std::env::temp_dir().join(format!(
+        "flybrain_tekken_eval_report_{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&report_path);
+
+    let bin = env!("CARGO_BIN_EXE_flybrain-tekken");
+    let out = Command::new(bin)
+        .args([
+            "--eval-benchmark",
+            "--eval-rounds",
+            "4",
+            "--eval-frames",
+            "60",
+            "--eval-out",
+            report_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run --eval-benchmark");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("StandGuardDummy"), "stdout: {stdout}");
+    assert!(stdout.contains("RepeatingFlowchart"), "stdout: {stdout}");
+    assert!(report_path.exists(), "expected evaluation JSON report");
+
+    let _ = std::fs::remove_file(&report_path);
+}
