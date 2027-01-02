@@ -9,3 +9,4 @@ if not exist "target\release\flybrain-tekken.exe" (
     )
 )
 start "" "target\release\flybrain-tekken.exe"
+exit /b 0
