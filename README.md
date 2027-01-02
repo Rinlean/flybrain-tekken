@@ -1,7 +1,7 @@
 # flybrain-tekken
 
 [![CI](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml/badge.svg)](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml)
-[![Progress](https://img.shields.io/badge/Core_Progress-90%25_(Phase_4_In_Progress)-brightgreen)](#project-progress)
+[![Progress](https://img.shields.io/badge/Core_Progress-100%25_(Phase_6_Bio--Hybrid_In_Progress)-brightgreen)](#project-progress)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#prerequisites)
@@ -15,7 +15,7 @@ Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**)
 
 ## Project Progress
 
-**Core Roadmap (Phases 0–4):** `███████████████████████████░░░` **90%** (`Phase 4` core UI + R-STDP complete; imitation/CPG remaining)
+**Core Roadmap (Phases 0–5):** `██████████████████████████████` **100%** · **Phase 6 (Bio-Hybrid Playability):** `🚧 In Progress`
 
 | Phase | Milestone | Status | Highlights |
 | :--- | :--- | :--- | :--- |
@@ -23,8 +23,9 @@ Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**)
 | **Phase 1** | v1 Foundation & Rust Port | ✅ Complete | Event-driven CSR LIF (`16×` sub-stepping), pure-Rust vision, Win32 capture, `vigem-client` digital D-pad, focus guard + `F12` kill-switch |
 | **Phase 2** | Real *Drosophila* Connectome | ✅ Complete | MaleCNS v1.0 GCS fetcher, 11.4k-neuron / 330k-synapse `LC*/CX/MB/DN*` subnetwork, Dale's-law NT polarity, `--validate-impulse` |
 | **Phase 3** | Fly-Vision Front-End & I/O | ✅ Complete | `16×8` retinotopic optical flow & `LPLC2` radial looming -> `LC*(L/R)`, DXGI Desktop Duplication capture (`--capture auto\|dxgi\|gdi`), stateful motor decoder (hold/tap, `1+2`/`3+4` chords, block-on-looming) |
-| **Phase 4** | Native UI, R-STDP & Telemetry | 🚧 In Progress | ✅ Native `egui`/`eframe` desktop app (`--ui`: drag-to-calibrate ROI picker, 60 FPS spike raster, fly-vision heatmap, virtual gamepad) + ✅ Mushroom Body (`KC → MBON`) R-STDP (`--train --checkpoint`); remaining: `--record`/`--imitate`, CPG motifs, 10-round eval harness |
-| **Phase 5** | Matchup Visual Cortex *(Optional)* | 🧪 Optional | Pose + temporal move classifier, Practice frame-data auto-labeler, working-memory interneurons, KBD/defense CPGs |
+| **Phase 4** | Native UI, R-STDP & Telemetry | ✅ Complete | Native `egui`/`eframe` desktop studio (`--ui`), two-timescale Mushroom Body R-STDP (`--train --checkpoint --prior`), `--record`/`--imitate`, additive CPG motifs, 10-round `--eval-benchmark` harness |
+| **Phase 5** | Matchup Visual Cortex | ✅ Complete | Pure-Rust 2D pose + temporal move classifier, Practice frame-data HUD OCR auto-labeler, working-memory interneurons, DN population readout, KBD/defense CPGs, Heat/Rage HUD detectors |
+| **Phase 6** | Bio-Hybrid Playability & Polish | 🚧 In Progress | ✅ Live Tekken 8 verified (`TEKKEN™8` focus + `F10` Start bind), ✅ Auto-Homeostasis (`15–25 Hz`), ✅ TekkenDocs/Wavu JSON & CSV movelist importer + 19-move **Jun Kazama** preset, ✅ Local UDP offline state bridge (`16f` human reaction delay), ✅ Obsidian Studio UI redesign; remaining: live Jun imitation recording & optional external offline UDP exporter |
 
 See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full milestone breakdown and definition of done.
 
