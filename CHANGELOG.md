@@ -15,6 +15,8 @@ All notable changes to `flybrain-tekken` are documented in this file.
 - **Working-memory interneurons & DN population readout (`src/sim.rs`):** Added per-neuron `tau_mem` (`LIFNetwork::set_working_memory_neurons`) for `300–500 ms` slow-decay interneurons and multi-DN population spike-count readout (`LIFNetwork::set_motor_pools`).
 - **6-frame CPG input buffer & Tekken movement CPGs (`src/cpg.rs`):** Added block-stun recovery input buffering to `CpgScheduler` and built-in `kbd_backdash`, `dash_block`, and `sidestep_block` movement CPGs (`CpgBank::tekken_movement_bank`).
 - **Heat gauge & Rage HUD detectors (`src/vision.rs`):** Added pure-Rust HSV anchored cyan/blue Heat gauge scanner (`heat_gauge_fraction`) and Rage threshold detector (`is_rage_active`).
+- **2D pose, temporal move/string classifier & High/Mid/Low/Throw/Okizeme/Wall channels (`src/pose.rs`, `src/control.rs`, `--enable-pose-defense`):** Added 17-keypoint COCO `PoseKeypoints`, YOLOv8n-pose `[56, N]` tensor decoder, zero-dependency heuristic silhouette fallback, block-spark detector, 8–20 frame `TemporalMoveClassifier`, grounded/wall proximity awareness, and `apply_matchup_defense_reflex` (crouch-block lows, duck high strings, 1/2/1+2 throw breaks).
+- **Practice Mode frame-data HUD OCR & auto-labeler (`src/framedata.rs`, `--label-framedata`):** Added pure-Rust 5×7 HUD digit/sign OCR (`ocr_frame_advantage`) and automatic punish-bucket clip extraction (`-10..-12`, `-13..-14`, `-15+`).
 
 ## [0.4.0] — Phase 4 (Part 1): Native `egui` Desktop App & Mushroom Body R-STDP
 

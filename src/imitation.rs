@@ -71,6 +71,8 @@ pub struct RecordedFrame {
     pub opp_hp: f64,
     pub visual: RecordedVisual,
     pub motor: MotorState,
+    #[serde(default)]
+    pub frame_advantage: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,6 +408,7 @@ mod tests {
                     ..RecordedVisual::default()
                 },
                 motor,
+                frame_advantage: None,
             });
         }
         rec.save(&rec_path).unwrap();

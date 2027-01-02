@@ -2,6 +2,8 @@ use std::error::Error;
 
 use serde::{Deserialize, Serialize};
 
+use crate::pose::{MatchupSignals, ThrowBreak};
+
 pub const VK_F12: i32 = 0x7B;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -477,6 +479,50 @@ impl MotorDecoder {
     }
 }
 
+/// Apply Phase 5 High/Mid/Low & Throw defense reflexes derived from 2D pose matchup signals:
+/// - Throw startup -> tech with `1`, `2`, or `1+2`
+/// - Reactable low threat -> crouch-guard (`d/b`)
+/// - High string follow-up -> duck (`d`)
+pub fn apply_matchup_defense_reflex(
+    mut base: MotorState,
+    sig: &MatchupSignals,
+    facing_right: bool,
+) -> MotorState {
+    match sig.throw_break {
+        ThrowBreak::Break1 => {
+            base.atk1 = true;
+            return base;
+        }
+        ThrowBreak::Break2 => {
+            base.atk2 = true;
+            return base;
+        }
+        ThrowBreak::Break12 => {
+            base.atk1 = true;
+            base.atk2 = true;
+            return base;
+        }
+        ThrowBreak::None => {}
+    }
+
+    if sig.low_threat >= 0.55 {
+        base.dpad_down = true;
+        base.dpad_up = false;
+        if facing_right {
+            base.dpad_left = true;
+            base.dpad_right = false;
+        } else {
+            base.dpad_right = true;
+            base.dpad_left = false;
+        }
+    } else if sig.string_starter_active && sig.high_threat >= 0.65 {
+        base.dpad_down = true;
+        base.dpad_up = false;
+    }
+
+    base
+}
+
 /// Return true if the Windows foreground window title contains `window_title_substr` (case-insensitive).
 pub fn is_tekken_focused(window_title_substr: &str) -> bool {
     #[cfg(windows)]
@@ -810,5 +856,40 @@ mod tests {
             s_p2.dpad_right && !s_p2.dpad_left,
             "P2 should block right on strong looming, got {s_p2:?}"
         );
+    }
+
+    #[test]
+    fn test_matchup_defense_reflex_handles_low_high_and_throw_breaks() {
+        let base = MotorState {
+            dpad_right: true,
+            ..MotorState::default()
+        };
+
+        // Low threat -> crouch-block egocentrically (d+left on P1, d+right on P2)
+        let low_sig = MatchupSignals {
+            low_threat: 0.8,
+            ..MatchupSignals::default()
+        };
+        let p1_low = apply_matchup_defense_reflex(base, &low_sig, true);
+        assert!(p1_low.dpad_down && p1_low.dpad_left && !p1_low.dpad_right);
+        let p2_low = apply_matchup_defense_reflex(base, &low_sig, false);
+        assert!(p2_low.dpad_down && p2_low.dpad_right && !p2_low.dpad_left);
+
+        // Throw break 1+2 pulses atk1 + atk2
+        let throw_sig = MatchupSignals {
+            throw_break: ThrowBreak::Break12,
+            ..MatchupSignals::default()
+        };
+        let brk = apply_matchup_defense_reflex(MotorState::default(), &throw_sig, true);
+        assert!(brk.atk1 && brk.atk2);
+
+        // High string follow-up triggers duck
+        let high_sig = MatchupSignals {
+            string_starter_active: true,
+            high_threat: 0.8,
+            ..MatchupSignals::default()
+        };
+        let duck = apply_matchup_defense_reflex(MotorState::default(), &high_sig, true);
+        assert!(duck.dpad_down);
     }
 }

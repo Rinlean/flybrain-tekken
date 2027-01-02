@@ -14,7 +14,8 @@ use crate::connectome::{
     build_synthetic_connectome, encode_sensory_currents, load_from_csv, Connectome, NormalizeMode,
 };
 use crate::control::{
-    is_kill_switch_pressed, is_tekken_focused, MotorState, TekkenController, VK_F12,
+    apply_matchup_defense_reflex, is_kill_switch_pressed, is_tekken_focused, MotorState,
+    TekkenController, VK_F12,
 };
 use crate::cpg::{CpgBank, CpgScheduler};
 use crate::imitation::{
@@ -22,6 +23,9 @@ use crate::imitation::{
 };
 use crate::plasticity::{
     DopamineConfig, DopamineShaper, PlasticityConfig, PlasticityEngine, PlasticityStats,
+};
+use crate::pose::{
+    detect_block_spark, extract_heuristic_poses, MatchupSignals, TemporalMoveClassifier,
 };
 use crate::sim::{LIFNetwork, LIFParams};
 use crate::vision::{
@@ -80,6 +84,7 @@ pub struct EngineConfig {
     pub record_path: Option<PathBuf>,
     pub cpg_bank_path: Option<PathBuf>,
     pub enable_default_cpg: bool,
+    pub enable_pose_defense: bool,
     pub round_timeout_secs: Option<f64>,
     pub max_steps: Option<usize>,
     /// Pace headless loops to real-time 60 Hz (true for live GUI preview, false for CLI benchmarks).
@@ -105,6 +110,7 @@ impl Default for EngineConfig {
             record_path: None,
             cpg_bank_path: None,
             enable_default_cpg: false,
+            enable_pose_defense: false,
             round_timeout_secs: None,
             max_steps: None,
             pace_headless: true,
@@ -149,6 +155,7 @@ pub struct TelemetrySnapshot {
     pub motor_activity: [f64; 8],
     pub motor_labels: [String; 8],
     pub motor_state: MotorState,
+    pub matchup: MatchupSignals,
     pub visual: VisualFeatures,
     pub peak_looming: f64,
     pub plasticity: PlasticityStats,
@@ -200,6 +207,7 @@ impl Default for TelemetrySnapshot {
                 "Atk 4".to_string(),
             ],
             motor_state: MotorState::default(),
+            matchup: MatchupSignals::default(),
             visual: VisualFeatures::default(),
             peak_looming: 0.0,
             plasticity: PlasticityStats::default(),
@@ -522,6 +530,7 @@ pub fn run_engine_loop(
         None
     };
     let mut vision_encoder = FlyVisionEncoder::default();
+    let mut pose_classifier = TemporalMoveClassifier::new(16);
     let mut player_hp = HealthTracker::new(0.5);
     let mut opp_hp = HealthTracker::new(0.5);
 
@@ -664,7 +673,7 @@ pub fn run_engine_loop(
                 visual.looming_peak,
             )
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
-        let motor_state = match cpg_scheduler.as_mut() {
+        let mut motor_state = match cpg_scheduler.as_mut() {
             Some(sched) => sched.apply_additive(
                 base_motor,
                 motor_activity,
@@ -672,6 +681,25 @@ pub fn run_engine_loop(
                 visual.looming_peak,
             ),
             None => base_motor,
+        };
+        let matchup_signals = if config.enable_pose_defense {
+            let (left_pose, right_pose) = extract_heuristic_poses(&frames.play_area);
+            let (self_pose, opp_pose) = if cur_side.facing_right() {
+                (left_pose, right_pose)
+            } else {
+                (right_pose, left_pose)
+            };
+            let spark = detect_block_spark(&frames.play_area);
+            let sig = pose_classifier.update(
+                self_pose.as_ref(),
+                opp_pose.as_ref(),
+                cur_side.facing_right(),
+                spark,
+            );
+            motor_state = apply_matchup_defense_reflex(motor_state, &sig, cur_side.facing_right());
+            sig
+        } else {
+            MatchupSignals::default()
         };
         controller.send_motor_state(motor_state);
 
@@ -688,6 +716,7 @@ pub fn run_engine_loop(
                 opp_hp: o_smoothed,
                 visual: RecordedVisual::from(&visual),
                 motor: recorded_motor,
+                frame_advantage: None,
             });
         }
 
@@ -740,6 +769,7 @@ pub fn run_engine_loop(
                 snap.motor_activity[slot] = val;
             }
             snap.motor_state = motor_state;
+            snap.matchup = matchup_signals;
             let looming_val = visual.looming_peak as f32;
             snap.visual = visual;
             snap.peak_looming = peak_looming_seen;

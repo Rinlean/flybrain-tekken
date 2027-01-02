@@ -12,6 +12,7 @@ use flybrain_tekken::engine::{
     LiveControlUpdates, Side as EngineSide, TelemetrySnapshot, FRAME_DT,
 };
 use flybrain_tekken::eval::{run_evaluation_benchmark, EvalConfig};
+use flybrain_tekken::framedata::auto_label_punish_clips;
 use flybrain_tekken::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
 use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFParams};
 
@@ -137,6 +138,14 @@ struct Args {
     /// Enable the built-in default additive Tekken CPG motif bank (ignored if --cpg-bank is set)
     #[arg(long)]
     enable_cpg: bool,
+
+    /// Enable Phase 5 pose + temporal High/Mid/Low & throw defense reflexes
+    #[arg(long)]
+    enable_pose_defense: bool,
+
+    /// Auto-label punishable moves from a Practice Mode --record JSON containing frame_advantage values
+    #[arg(long)]
+    label_framedata: Option<PathBuf>,
 
     /// Extract recurring short attack bursts from a --record JSON file into a CPG motif bank JSON
     #[arg(long)]
@@ -283,6 +292,23 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if let Some(rec_path) = args.label_framedata.as_ref() {
+        let recording = RecordingFile::load(rec_path)?;
+        let clips = auto_label_punish_clips(&recording, 12);
+        println!(
+            "Auto-labeled {} punishable clips from {} frames:",
+            clips.len(),
+            recording.frames.len()
+        );
+        for clip in &clips {
+            println!(
+                "  steps {}..={} | frame_adv={} | bucket={:?}",
+                clip.start_step, clip.end_step, clip.frame_advantage, clip.bucket
+            );
+        }
+        return Ok(());
+    }
+
     if let Some(rec_path) = args.extract_cpg.as_ref() {
         let out_path = args
             .cpg_out
@@ -397,6 +423,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         record_path: args.record.clone(),
         cpg_bank_path: args.cpg_bank,
         enable_default_cpg: args.enable_cpg,
+        enable_pose_defense: args.enable_pose_defense,
         max_steps,
         pace_headless: false,
         ..EngineConfig::default()

@@ -631,6 +631,7 @@ mod tests {
                         atk1: true,
                         ..MotorState::default()
                     },
+                    frame_advantage: None,
                 });
                 step += 1;
             }
@@ -642,6 +643,7 @@ mod tests {
                     opp_hp: 1.0,
                     visual: RecordedVisual::default(),
                     motor: MotorState::default(),
+                    frame_advantage: None,
                 });
                 step += 1;
             }
@@ -656,6 +658,7 @@ mod tests {
                         atk2: true,
                         ..MotorState::default()
                     },
+                    frame_advantage: None,
                 });
                 step += 1;
             }
@@ -668,6 +671,7 @@ mod tests {
                     opp_hp: 1.0,
                     visual: RecordedVisual::default(),
                     motor: MotorState::default(),
+                    frame_advantage: None,
                 });
                 step += 1;
             }
