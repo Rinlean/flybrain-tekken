@@ -11,6 +11,11 @@ All notable changes to `flybrain-tekken` are documented in this file.
 - **Additive CPG motor motifs (`src/cpg.rs`, `--cpg-bank`, `--enable-cpg`, `--extract-cpg`, `--cpg-out`):** Layers short `DN*`-triggered Tekken punish/poke bursts additively over all 8 raw egocentric motor channels (never macro-only), with automatic recurring-burst extraction from recordings and instant looming-block cancellation.
 - **Phase 4 offline evaluation harness (`src/eval.rs`, `--eval-benchmark`, `--eval-rounds`, `--eval-frames`, `--eval-out`):** Compares `(a)` synthetic baseline, `(b)` frozen connectome, and `(c)` adaptive connectome + two-timescale R-STDP + additive CPG across Active CPU, Stand-Guard Practice Dummy, and Repeating-Flowchart opponents, reporting 1st-half vs. 2nd-half adaptation trends, timeout/stagnation rate, whiff ratio, and latency.
 
+### Added — Phase 5 (Pure-Rust Core): Working-Memory Interneurons, DN Population Readout, CPG Input Buffer & Heat/Rage HUD
+- **Working-memory interneurons & DN population readout (`src/sim.rs`):** Added per-neuron `tau_mem` (`LIFNetwork::set_working_memory_neurons`) for `300–500 ms` slow-decay interneurons and multi-DN population spike-count readout (`LIFNetwork::set_motor_pools`).
+- **6-frame CPG input buffer & Tekken movement CPGs (`src/cpg.rs`):** Added block-stun recovery input buffering to `CpgScheduler` and built-in `kbd_backdash`, `dash_block`, and `sidestep_block` movement CPGs (`CpgBank::tekken_movement_bank`).
+- **Heat gauge & Rage HUD detectors (`src/vision.rs`):** Added pure-Rust HSV anchored cyan/blue Heat gauge scanner (`heat_gauge_fraction`) and Rage threshold detector (`is_rage_active`).
+
 ## [0.4.0] — Phase 4 (Part 1): Native `egui` Desktop App & Mushroom Body R-STDP
 
 ### Added

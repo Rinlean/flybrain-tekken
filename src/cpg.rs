@@ -148,6 +148,100 @@ impl CpgBank {
         }
     }
 
+    /// Tekken movement CPGs (Korean Backdash, dash-block, sidestep-block) layered additively
+    /// on directional `DN*` channels (0: approach, 1: retreat, 2: up/sidestep).
+    pub fn tekken_movement_bank() -> Self {
+        let neutral = CpgStep {
+            duration_frames: 2,
+            approach: false,
+            retreat: false,
+            up: false,
+            down: false,
+            atk1: false,
+            atk2: false,
+            atk3: false,
+            atk4: false,
+        };
+        Self {
+            version: 1,
+            motifs: vec![
+                CpgMotif {
+                    name: "kbd_backdash".to_string(),
+                    trigger_channel: 1,
+                    trigger_threshold: 0.80,
+                    cooldown_frames: 20,
+                    steps: vec![
+                        CpgStep {
+                            duration_frames: 2,
+                            retreat: true,
+                            ..neutral
+                        },
+                        neutral,
+                        CpgStep {
+                            duration_frames: 3,
+                            retreat: true,
+                            ..neutral
+                        },
+                        CpgStep {
+                            duration_frames: 2,
+                            retreat: true,
+                            down: true,
+                            ..neutral
+                        },
+                        CpgStep {
+                            duration_frames: 2,
+                            retreat: true,
+                            ..neutral
+                        },
+                    ],
+                },
+                CpgMotif {
+                    name: "dash_block".to_string(),
+                    trigger_channel: 0,
+                    trigger_threshold: 0.82,
+                    cooldown_frames: 22,
+                    steps: vec![
+                        CpgStep {
+                            duration_frames: 2,
+                            approach: true,
+                            ..neutral
+                        },
+                        neutral,
+                        CpgStep {
+                            duration_frames: 4,
+                            approach: true,
+                            ..neutral
+                        },
+                        CpgStep {
+                            duration_frames: 4,
+                            retreat: true,
+                            ..neutral
+                        },
+                    ],
+                },
+                CpgMotif {
+                    name: "sidestep_block".to_string(),
+                    trigger_channel: 2,
+                    trigger_threshold: 0.78,
+                    cooldown_frames: 20,
+                    steps: vec![
+                        CpgStep {
+                            duration_frames: 3,
+                            up: true,
+                            ..neutral
+                        },
+                        neutral,
+                        CpgStep {
+                            duration_frames: 5,
+                            retreat: true,
+                            ..neutral
+                        },
+                    ],
+                },
+            ],
+        }
+    }
+
     /// Extract recurring short attack bursts (`2..=4` transitions) from a `--record` file
     /// and bind the most frequent motifs to their leading attack `DN*` channel (`4..=7`).
     pub fn extract_from_recording(
@@ -282,13 +376,21 @@ struct ActiveMotif {
     frames_left: u8,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct BufferedMotif {
+    motif_idx: usize,
+    frames_left: u8,
+}
+
 /// Additive CPG scheduler layering short `DN*`-triggered combo/punish bursts on top of
 /// raw 8-channel egocentric `MotorDecoder` outputs while immediately yielding to
-/// defensive looming-block overrides.
+/// defensive looming-block overrides and supporting Tekken 8's ~6-frame input buffer.
 #[derive(Debug, Clone)]
 pub struct CpgScheduler {
     bank: CpgBank,
     active: Option<ActiveMotif>,
+    buffered: Option<BufferedMotif>,
+    input_buffer_frames: u8,
     cooldowns: Vec<u16>,
     looming_cancel_threshold: f64,
     total_triggers: u64,
@@ -300,6 +402,8 @@ impl CpgScheduler {
         Self {
             bank,
             active: None,
+            buffered: None,
+            input_buffer_frames: 6,
             cooldowns: vec![0; n],
             looming_cancel_threshold: 0.55,
             total_triggers: 0,
@@ -308,6 +412,7 @@ impl CpgScheduler {
 
     pub fn reset(&mut self) {
         self.active = None;
+        self.buffered = None;
         self.cooldowns.fill(0);
     }
 
@@ -340,34 +445,42 @@ impl CpgScheduler {
             }
         }
 
-        // High incoming looming threat immediately cancels offensive CPG bursts so block wins
+        // Tick input buffer expiry
+        if let Some(buf) = self.buffered.as_mut() {
+            if buf.frames_left > 1 {
+                buf.frames_left -= 1;
+            } else {
+                self.buffered = None;
+            }
+        }
+
+        // High incoming looming threat cancels active offensive motifs so block wins,
+        // while buffering a triggered punish motif for up to `input_buffer_frames` (Tekken block-stun buffer).
         if looming_threat.is_finite() && looming_threat >= self.looming_cancel_threshold {
             if let Some(act) = self.active.take() {
                 if let Some(m) = self.bank.motifs.get(act.motif_idx) {
                     self.cooldowns[act.motif_idx] = m.cooldown_frames;
+                }
+            } else if self.input_buffer_frames > 0 {
+                if let Some(motif_idx) = self.select_triggered_motif(motor_activity) {
+                    self.buffered = Some(BufferedMotif {
+                        motif_idx,
+                        frames_left: self.input_buffer_frames,
+                    });
                 }
             }
             return base;
         }
 
         if self.active.is_none() {
-            let mut best: Option<(usize, f64)> = None;
-            for (idx, motif) in self.bank.motifs.iter().enumerate() {
-                if self.cooldowns[idx] > 0 || motif.steps.is_empty() {
-                    continue;
-                }
-                let act = motor_activity
-                    .get(motif.trigger_channel)
-                    .copied()
-                    .unwrap_or(0.0);
-                if act.is_finite() && act >= motif.trigger_threshold {
-                    let excess = act - motif.trigger_threshold;
-                    if best.is_none_or(|(_, prev)| excess > prev) {
-                        best = Some((idx, excess));
-                    }
-                }
-            }
-            if let Some((motif_idx, _)) = best {
+            let chosen = self
+                .buffered
+                .take()
+                .filter(|b| self.cooldowns.get(b.motif_idx).copied().unwrap_or(1) == 0)
+                .map(|b| b.motif_idx)
+                .or_else(|| self.select_triggered_motif(motor_activity));
+
+            if let Some(motif_idx) = chosen {
                 let first_dur = self.bank.motifs[motif_idx].steps[0].duration_frames.max(1);
                 self.active = Some(ActiveMotif {
                     motif_idx,
@@ -424,6 +537,26 @@ impl CpgScheduler {
             atk3: base.atk3 || step_state.atk3,
             atk4: base.atk4 || step_state.atk4,
         }
+    }
+
+    fn select_triggered_motif(&self, motor_activity: &[f64]) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, motif) in self.bank.motifs.iter().enumerate() {
+            if self.cooldowns[idx] > 0 || motif.steps.is_empty() {
+                continue;
+            }
+            let act = motor_activity
+                .get(motif.trigger_channel)
+                .copied()
+                .unwrap_or(0.0);
+            if act.is_finite() && act >= motif.trigger_threshold {
+                let excess = act - motif.trigger_threshold;
+                if best.is_none_or(|(_, prev)| excess > prev) {
+                    best = Some((idx, excess));
+                }
+            }
+        }
+        best.map(|(idx, _)| idx)
     }
 }
 
@@ -545,5 +678,40 @@ mod tests {
         assert_eq!(bank.motifs[0].trigger_channel, 4);
         assert!(bank.motifs[0].steps[0].atk1);
         assert!(bank.motifs[0].steps.last().unwrap().atk2);
+    }
+
+    #[test]
+    fn test_cpg_input_buffer_fires_after_block_stun_and_movement_bank_mirrors() {
+        let mut sched = CpgScheduler::new(CpgBank::default_tekken_bank());
+        let raw_block = MotorState {
+            dpad_left: true,
+            ..MotorState::default()
+        };
+
+        // Trigger punish while looming is active -> stays blocked, but buffers motif
+        let out_blk = sched.apply_additive(
+            raw_block,
+            &[0.0, 0.5, 0.0, 0.0, 0.85, 0.0, 0.0, 0.0],
+            true,
+            0.8,
+        );
+        assert_eq!(out_blk, raw_block);
+        assert_eq!(sched.total_triggers(), 0);
+
+        // Next frame looming clears -> buffered punish fires immediately even if DN dropped
+        let out_punish = sched.apply_additive(MotorState::default(), &[0.0; 8], true, 0.1);
+        assert_eq!(sched.total_triggers(), 1);
+        assert!(out_punish.atk1);
+
+        // Movement bank mirrors KBD cleanly on P2 side (retreat = dpad_right)
+        let mut move_sched = CpgScheduler::new(CpgBank::tekken_movement_bank());
+        let out_kbd_p2 = move_sched.apply_additive(
+            MotorState::default(),
+            &[0.0, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            false,
+            0.1,
+        );
+        assert!(out_kbd_p2.dpad_right);
+        assert_eq!(move_sched.active_motif_name(), Some("kbd_backdash"));
     }
 }

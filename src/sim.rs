@@ -31,8 +31,8 @@ pub struct LIFNetwork {
     n: usize,
     weights: CsrMatrix,
     sensory_idx: Vec<usize>,
-    motor_idx: Vec<usize>,
     params: LIFParams,
+    inv_tau_mem: Vec<f64>,
 
     v: Vec<f64>,
     refractory: Vec<i32>,
@@ -42,6 +42,7 @@ pub struct LIFNetwork {
     syn_input: Vec<f64>,
     last_spike_count: usize,
 
+    motor_pools: Vec<Vec<usize>>,
     motor_activity: Vec<f64>,
     motor_ema_alpha: f64,
 }
@@ -55,12 +56,14 @@ impl LIFNetwork {
     ) -> Self {
         let n = weights.n;
         let n_motor = motor_idx.len();
+        let motor_pools = motor_idx.iter().map(|&idx| vec![idx]).collect();
+        let inv_tau = 1.0 / params.tau_mem.max(1e-4);
         Self {
             n,
             weights,
             sensory_idx,
-            motor_idx,
             params,
+            inv_tau_mem: vec![inv_tau; n],
             v: vec![params.v_rest; n],
             refractory: vec![0; n],
             active_spikes: Vec::with_capacity(n / 8 + 1),
@@ -68,9 +71,35 @@ impl LIFNetwork {
             frame_spikes: vec![false; n],
             syn_input: vec![0.0; n],
             last_spike_count: 0,
+            motor_pools,
             motor_activity: vec![0.0; n_motor],
             motor_ema_alpha: 0.3,
         }
+    }
+
+    /// Configure a subset of interneurons as slow-decay working-memory units
+    /// (e.g. `tau_mem = 0.35..0.50 s`) so string-starter or threat cues persist across hits.
+    pub fn set_working_memory_neurons(&mut self, indices: &[usize], slow_tau_mem: f64) {
+        if !slow_tau_mem.is_finite() || slow_tau_mem <= 0.0 {
+            return;
+        }
+        let inv_tau = 1.0 / slow_tau_mem;
+        for &idx in indices {
+            if idx < self.n {
+                self.inv_tau_mem[idx] = inv_tau;
+            }
+        }
+    }
+
+    /// Replace single-neuron motor readouts with population spike-count pools
+    /// (e.g. 8–20 descending neurons per action) for frame-tight execution.
+    pub fn set_motor_pools(&mut self, pools: Vec<Vec<usize>>) {
+        if pools.is_empty() {
+            return;
+        }
+        self.motor_activity = vec![0.0; pools.len()];
+        self.motor_pools = pools;
+        self.motor_ema_alpha = 0.65;
     }
 
     /// Reset membrane voltages, refractory counters, and motor EMA while preserving synaptic weights.
@@ -89,7 +118,6 @@ impl LIFNetwork {
         let p = self.params;
         let substeps = p.substeps.max(1);
         let sub_dt = dt / substeps as f64;
-        let inv_tau = 1.0 / p.tau_mem;
 
         self.frame_spikes.fill(false);
         let mut total_spikes = 0usize;
@@ -122,7 +150,7 @@ impl LIFNetwork {
                         Some(ext) if i < ext.len() => ext[i] * p.input_gain,
                         _ => 0.0,
                     };
-                    v += (-(v - p.v_rest) * inv_tau + drive) * sub_dt;
+                    v += (-(v - p.v_rest) * self.inv_tau_mem[i] + drive) * sub_dt;
 
                     if v >= p.v_threshold {
                         self.v[i] = p.v_reset;
@@ -141,11 +169,15 @@ impl LIFNetwork {
 
         self.last_spike_count = total_spikes;
 
-        for (m, &idx) in self.motor_idx.iter().enumerate() {
-            let s = if idx < self.n && self.frame_spikes[idx] {
-                1.0
-            } else {
+        for (m, pool) in self.motor_pools.iter().enumerate() {
+            let s = if pool.is_empty() {
                 0.0
+            } else {
+                let hits = pool
+                    .iter()
+                    .filter(|&&idx| idx < self.n && self.frame_spikes[idx])
+                    .count();
+                hits as f64 / pool.len() as f64
             };
             self.motor_activity[m] =
                 self.motor_ema_alpha * s + (1.0 - self.motor_ema_alpha) * self.motor_activity[m];
@@ -609,5 +641,32 @@ pre_id,post_id,weight
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_working_memory_interneurons_retain_depolarization_and_motor_pools_readout() {
+        // 0: fast neuron (20 ms), 1: working-memory neuron (400 ms), 2 & 3: motor pool
+        let w = CsrMatrix::empty(4);
+        let mut net = LIFNetwork::new(w, vec![0, 1], vec![2], LIFParams::default());
+        net.set_working_memory_neurons(&[1], 0.40);
+        net.set_motor_pools(vec![vec![2, 3]]);
+
+        // Sub-threshold drive to both 0 and 1, then silence for 6 frames (100 ms)
+        let ext = [0.6, 0.6, 0.0, 0.0];
+        net.step(1.0 / 60.0, Some(&ext));
+        for _ in 0..6 {
+            net.step(1.0 / 60.0, None);
+        }
+        assert!(
+            net.v[1] > net.v[0] + 0.002,
+            "Slow working-memory neuron should retain depolarization longer (v_wm={}, v_fast={})",
+            net.v[1],
+            net.v[0]
+        );
+
+        // Drive both neurons in the motor pool to spike -> population readout > 0.6
+        let fire_pool = [0.0, 0.0, 5.0, 5.0];
+        net.step(1.0 / 60.0, Some(&fire_pool));
+        assert!(net.read_motor()[0] >= 0.6);
     }
 }

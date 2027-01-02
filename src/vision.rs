@@ -387,6 +387,65 @@ fn is_healthy_bar_pixel(b: u8, g: u8, r: u8) -> bool {
     s >= 80 && v >= 80 && (h <= 85 || (165..=179).contains(&h))
 }
 
+#[inline]
+fn is_heat_bar_pixel(b: u8, g: u8, r: u8) -> bool {
+    let (h, s, v) = bgr_to_hsv_opencv(b, g, r);
+    s >= 80 && v >= 80 && (90..=130).contains(&h)
+}
+
+/// Estimate the `[0.0, 1.0]` fraction of Tekken 8's cyan/blue Heat gauge bar,
+/// scanning outward from `anchor` (`Left` for P1, `Right` for P2).
+pub fn heat_gauge_fraction(
+    frame: &Frame,
+    anchor: Anchor,
+    min_col_fill: f64,
+    max_gap: usize,
+) -> f64 {
+    if !frame.is_valid() {
+        return 0.0;
+    }
+    let w = frame.width;
+    let h = frame.height;
+    let min_hits = (min_col_fill * h as f64).ceil() as usize;
+
+    let mut gap = 0usize;
+    let mut last_filled: isize = -1;
+
+    for step in 0..w {
+        let col = match anchor {
+            Anchor::Left => step,
+            Anchor::Right => w - 1 - step,
+        };
+        let mut hits = 0usize;
+        for row in 0..h {
+            let off = (row * w + col) * 4;
+            if is_heat_bar_pixel(frame.bgra[off], frame.bgra[off + 1], frame.bgra[off + 2]) {
+                hits += 1;
+            }
+        }
+        if hits >= min_hits {
+            last_filled = step as isize;
+            gap = 0;
+        } else {
+            gap += 1;
+            if gap > max_gap {
+                break;
+            }
+        }
+    }
+
+    if last_filled < 0 {
+        0.0
+    } else {
+        (last_filled as usize + 1) as f64 / w as f64
+    }
+}
+
+/// Return true when fighter HP is inside Tekken 8's Rage window (`0.0 < hp <= 0.25`).
+pub fn is_rage_active(hp_fraction: f64) -> bool {
+    hp_fraction.is_finite() && hp_fraction > 0.0 && hp_fraction <= 0.25
+}
+
 /// Estimate the `[0.0, 1.0]` fraction of a health bar that is still filled,
 /// scanning outward from `anchor` (`Left` for P1, `Right` for P2) with a
 /// column-gap tolerance so stray pixels on the far edge cannot inflate HP.
@@ -703,6 +762,30 @@ mod tests {
 
         let truncated = Frame::new(64, 32, vec![0u8; 8]);
         assert_eq!(estimate_distance(&truncated), 0.5);
+    }
+
+    #[test]
+    fn test_heat_gauge_fraction_and_rage_detection() {
+        let mut f_p1 = blank_frame(100, 10);
+        for y in 0..10 {
+            for x in 0..60 {
+                // Cyan/blue Tekken 8 Heat pixel (BGR)
+                set_px(&mut f_p1, x, y, 255, 180, 20);
+            }
+        }
+        assert!((heat_gauge_fraction(&f_p1, Anchor::Left, 0.3, 2) - 0.6).abs() < 0.02);
+
+        let mut f_p2 = blank_frame(100, 10);
+        for y in 0..10 {
+            for x in 70..100 {
+                set_px(&mut f_p2, x, y, 255, 180, 20);
+            }
+        }
+        assert!((heat_gauge_fraction(&f_p2, Anchor::Right, 0.3, 2) - 0.3).abs() < 0.02);
+
+        assert!(is_rage_active(0.20));
+        assert!(!is_rage_active(0.50));
+        assert!(!is_rage_active(0.0));
     }
 
     fn draw_box(frame: &mut Frame, x0: usize, y0: usize, x1: usize, y1: usize, val: u8) {
