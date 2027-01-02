@@ -120,7 +120,11 @@ cargo run --release -- --headless --steps 120
 | `--train` | `false` | Enable three-factor Mushroom Body (`KC → MBON`) R-STDP online plasticity |
 | `--learning-rate <F64>` | `0.05` | R-STDP learning rate when `--train` is active |
 | `--checkpoint <PATH>` | *(none)* | Load existing R-STDP weights on startup and save updated weights on exit |
-| `--ui` | `false` | Launch the native `egui`/`eframe` desktop studio, ROI calibrator, and 60 FPS telemetry dashboard |
+| `--ui` | `false` | Launch the native `egui`/`eframe` desktop studio, ROI calibrator, Movelist & Offline Bridge tab, and 60 FPS telemetry dashboard (default when launched with no arguments) |
+| `--movelist <PATH\|jun>` | *(none)* | Load a character movelist (`jun` for built-in Jun Kazama preset, or a TekkenDocs/Wavu JSON/CSV path) into the additive CPG bank |
+| `--auto-homeostasis` | `false` | Automatically regulate synaptic gain to keep MaleCNS firing rates in the `15–25 Hz` sweet spot |
+| `--bridge <ADDR>` | *(disabled)* | Optional local UDP address (e.g. `127.0.0.1:17888`) for the offline Tekken 8 state bridge (falls back to Vision when idle) |
+| `--reaction-delay <N>` | `16` | Biological visual-motor reaction delay (frames, ~267 ms) applied to UDP bridge opponent cues |
 | `--validate-impulse` | `false` | Run offline left/right `LC → DN` impulse-response lateralization check and exit |
 
 ---

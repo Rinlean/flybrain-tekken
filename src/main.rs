@@ -14,7 +14,9 @@ use flybrain_tekken::engine::{
 use flybrain_tekken::eval::{run_evaluation_benchmark, EvalConfig};
 use flybrain_tekken::framedata::auto_label_punish_clips;
 use flybrain_tekken::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
+use flybrain_tekken::movelist::CharacterMovelist;
 use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFParams};
+use flybrain_tekken::state_bridge::DEFAULT_REACTION_DELAY_FRAMES;
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 enum SideArg {
@@ -182,6 +184,22 @@ struct Args {
     /// Optional JSON output path for --eval-benchmark report
     #[arg(long)]
     eval_out: Option<PathBuf>,
+
+    /// Load a character movelist (`jun` for built-in Jun Kazama preset, or a TekkenDocs/Wavu JSON/CSV path) into the CPG bank
+    #[arg(long)]
+    movelist: Option<String>,
+
+    /// Enable automatic homeostatic synaptic-gain control targeting 15-25 Hz
+    #[arg(long)]
+    auto_homeostasis: bool,
+
+    /// Optional local UDP address for the offline Tekken 8 state bridge (e.g. `127.0.0.1:17888`)
+    #[arg(long)]
+    bridge: Option<String>,
+
+    /// Human visual-motor reaction delay (frames) applied to UDP bridge opponent cues
+    #[arg(long, default_value_t = DEFAULT_REACTION_DELAY_FRAMES)]
+    reaction_delay: usize,
 }
 
 fn run(args: Args) -> Result<(), Box<dyn Error>> {
@@ -415,6 +433,17 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         );
     }
 
+    let movelist_cpg = match args.movelist.as_deref() {
+        Some(spec) if spec.eq_ignore_ascii_case("jun") => {
+            Some(CharacterMovelist::jun_kazama_preset().to_cpg_bank(true))
+        }
+        Some(path_str) => {
+            let ml = CharacterMovelist::load_from_file(std::path::Path::new(path_str))?;
+            Some(ml.to_cpg_bank(true))
+        }
+        None => None,
+    };
+
     let cfg = EngineConfig {
         headless: args.headless,
         side,
@@ -423,6 +452,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         capture_backend: args.capture.into(),
         connectome: source,
         synaptic_gain: args.synaptic_gain,
+        auto_homeostasis: args.auto_homeostasis,
         train_rstdp: args.train,
         learning_rate: args.learning_rate,
         fast_learning_rate: args.fast_lr,
@@ -431,8 +461,11 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         prior_checkpoint_path: args.prior,
         record_path: args.record.clone(),
         cpg_bank_path: args.cpg_bank,
+        cpg_bank_override: movelist_cpg,
         enable_default_cpg: args.enable_cpg,
         enable_pose_defense: args.enable_pose_defense,
+        bridge_addr: args.bridge,
+        reaction_delay_frames: args.reaction_delay,
         max_steps,
         pace_headless: false,
         ..EngineConfig::default()
@@ -440,6 +473,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
 
     let live_controls = Arc::new(Mutex::new(LiveControlUpdates {
         synaptic_gain: cfg.synaptic_gain,
+        auto_homeostasis: cfg.auto_homeostasis,
         learning_enabled: cfg.train_rstdp,
         learning_rate: cfg.learning_rate,
         side: cfg.side,

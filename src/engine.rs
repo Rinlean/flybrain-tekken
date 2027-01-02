@@ -27,7 +27,11 @@ use crate::plasticity::{
 use crate::pose::{
     detect_block_spark, extract_heuristic_poses, MatchupSignals, TemporalMoveClassifier,
 };
-use crate::sim::{LIFNetwork, LIFParams};
+use crate::sim::{HomeostaticGainController, LIFNetwork, LIFParams};
+use crate::state_bridge::{
+    encode_bridge_sensory_currents, packet_to_visual_and_matchup, BiologicalReactionBuffer,
+    UdpStateBridge, DEFAULT_REACTION_DELAY_FRAMES,
+};
 use crate::vision::{
     health_fraction, Anchor, FlyVisionEncoder, Frame, HealthTracker, VisualFeatures,
 };
@@ -83,8 +87,12 @@ pub struct EngineConfig {
     pub prior_checkpoint_path: Option<PathBuf>,
     pub record_path: Option<PathBuf>,
     pub cpg_bank_path: Option<PathBuf>,
+    pub cpg_bank_override: Option<CpgBank>,
     pub enable_default_cpg: bool,
     pub enable_pose_defense: bool,
+    pub auto_homeostasis: bool,
+    pub bridge_addr: Option<String>,
+    pub reaction_delay_frames: usize,
     pub round_timeout_secs: Option<f64>,
     pub max_steps: Option<usize>,
     /// Pace headless loops to real-time 60 Hz (true for live GUI preview, false for CLI benchmarks).
@@ -109,8 +117,12 @@ impl Default for EngineConfig {
             prior_checkpoint_path: None,
             record_path: None,
             cpg_bank_path: None,
+            cpg_bank_override: None,
             enable_default_cpg: false,
             enable_pose_defense: false,
+            auto_homeostasis: false,
+            bridge_addr: None,
+            reaction_delay_frames: DEFAULT_REACTION_DELAY_FRAMES,
             round_timeout_secs: None,
             max_steps: None,
             pace_headless: true,
@@ -160,6 +172,10 @@ pub struct TelemetrySnapshot {
     pub peak_looming: f64,
     pub plasticity: PlasticityStats,
     pub learning_enabled: bool,
+    pub effective_synaptic_gain: f64,
+    pub active_cpg_motif: Option<String>,
+    pub bridge_connected: bool,
+    pub bridge_packets: u64,
     pub raster_layers: [RasterLayer; RASTER_NEURONS],
     pub raster_frames: VecDeque<[bool; RASTER_NEURONS]>,
     pub self_hp_trace: VecDeque<f32>,
@@ -212,6 +228,10 @@ impl Default for TelemetrySnapshot {
             peak_looming: 0.0,
             plasticity: PlasticityStats::default(),
             learning_enabled: false,
+            effective_synaptic_gain: 1.0,
+            active_cpg_motif: None,
+            bridge_connected: false,
+            bridge_packets: 0,
             raster_layers: [RasterLayer::Central; RASTER_NEURONS],
             raster_frames: VecDeque::with_capacity(RASTER_HISTORY),
             self_hp_trace: VecDeque::with_capacity(TRACE_HISTORY),
@@ -225,6 +245,7 @@ impl Default for TelemetrySnapshot {
 #[derive(Debug, Clone)]
 pub struct LiveControlUpdates {
     pub synaptic_gain: f64,
+    pub auto_homeostasis: bool,
     pub learning_enabled: bool,
     pub learning_rate: f64,
     pub side: Side,
@@ -523,13 +544,21 @@ pub fn run_engine_loop(
         .to_string();
 
     let mut controller = TekkenController::new(0.4, config.headless)?;
-    let mut cpg_scheduler = if let Some(bank_path) = config.cpg_bank_path.as_ref() {
+    let mut cpg_scheduler = if let Some(bank) = config.cpg_bank_override.clone() {
+        Some(CpgScheduler::new(bank))
+    } else if let Some(bank_path) = config.cpg_bank_path.as_ref() {
         Some(CpgScheduler::new(CpgBank::load(bank_path)?))
     } else if config.enable_default_cpg {
         Some(CpgScheduler::new(CpgBank::default_tekken_bank()))
     } else {
         None
     };
+    let mut udp_bridge = match config.bridge_addr.as_deref() {
+        Some(addr) if !addr.trim().is_empty() => Some(UdpStateBridge::bind(addr)?),
+        _ => None,
+    };
+    let mut reaction_buf = BiologicalReactionBuffer::new(config.reaction_delay_frames);
+    let mut homeostasis = HomeostaticGainController::default();
     let mut vision_encoder = FlyVisionEncoder::default();
     let mut pose_classifier = TemporalMoveClassifier::new(16);
     let mut player_hp = HealthTracker::new(0.5);
@@ -581,10 +610,11 @@ pub fn run_engine_loop(
 
     while !stop_flag.load(Ordering::SeqCst) && config.max_steps.is_none_or(|limit| step_idx < limit)
     {
-        // Pull live parameter updates (synaptic gain, R-STDP toggle, side, checkpoint save, Start bind)
-        let (cur_side, cur_learning) = {
+        // Pull live parameter updates (synaptic gain, homeostasis, R-STDP toggle, side, checkpoint save, Start bind)
+        let (cur_side, cur_learning, cur_auto_homeostasis) = {
             let mut ctrl = live_controls.lock().unwrap_or_else(|e| e.into_inner());
-            if ctrl.synaptic_gain.is_finite() && ctrl.synaptic_gain > 0.0 {
+            if !ctrl.auto_homeostasis && ctrl.synaptic_gain.is_finite() && ctrl.synaptic_gain > 0.0
+            {
                 net.params_mut().synaptic_gain = ctrl.synaptic_gain;
             }
             plasticity.set_learning_rate(ctrl.learning_rate);
@@ -595,7 +625,7 @@ pub fn run_engine_loop(
                 ctrl.start_pulse_request = false;
                 pending_start_pulse = true;
             }
-            (ctrl.side, ctrl.learning_enabled)
+            (ctrl.side, ctrl.learning_enabled, ctrl.auto_homeostasis)
         };
 
         if !config.headless {
@@ -637,12 +667,38 @@ pub fn run_engine_loop(
 
         let t0 = Instant::now();
 
-        let frames = match capture.as_mut() {
-            Some(cap) => cap.grab_all()?,
-            None => synthetic_frames(step_idx),
-        };
+        let bridge_pkt = udp_bridge
+            .as_mut()
+            .and_then(|b| b.poll_latest())
+            .map(|raw_pkt| reaction_buf.push_and_sample(raw_pkt));
+        let bridge_connected = bridge_pkt.is_some();
+        let bridge_packets = udp_bridge
+            .as_ref()
+            .map(|b| b.packets_received())
+            .unwrap_or(0);
 
-        let (p_frac, o_frac) = extract_health_fractions(&frames, cur_side);
+        let (frames_opt, p_frac, o_frac, visual, bridge_matchup, effective_facing_right) =
+            if let Some(pkt) = bridge_pkt {
+                let (vis, sig) = packet_to_visual_and_matchup(&pkt);
+                encode_bridge_sensory_currents(&sensory_channels, &pkt, &mut sensory_values);
+                (
+                    None,
+                    pkt.self_hp.clamp(0.0, 1.0),
+                    pkt.opp_hp.clamp(0.0, 1.0),
+                    vis,
+                    Some(sig),
+                    pkt.facing_right,
+                )
+            } else {
+                let frames = match capture.as_mut() {
+                    Some(cap) => cap.grab_all()?,
+                    None => synthetic_frames(step_idx),
+                };
+                let (pf, of) = extract_health_fractions(&frames, cur_side);
+                let vis = vision_encoder.update(&frames.play_area).clone();
+                (Some(frames), pf, of, vis, None, cur_side.facing_right())
+            };
+
         let (p_smoothed, p_delta) = player_hp.update(p_frac);
         let (o_smoothed, o_delta) = opp_hp.update(o_frac);
 
@@ -653,19 +709,20 @@ pub fn run_engine_loop(
             damage_dealt += -o_delta;
         }
 
-        let visual = vision_encoder.update(&frames.play_area).clone();
         if visual.looming_peak > peak_looming_seen {
             peak_looming_seen = visual.looming_peak;
         }
 
-        encode_sensory_currents(
-            &sensory_channels,
-            &visual,
-            p_smoothed,
-            o_smoothed,
-            cur_side.facing_right(),
-            &mut sensory_values,
-        );
+        if !bridge_connected {
+            encode_sensory_currents(
+                &sensory_channels,
+                &visual,
+                p_smoothed,
+                o_smoothed,
+                effective_facing_right,
+                &mut sensory_values,
+            );
+        }
 
         let mut ext_input = net.inject_sensory(&sensory_values);
         round_elapsed_secs += FRAME_DT;
@@ -687,39 +744,53 @@ pub fn run_engine_loop(
             plasticity.update_frame(net.weights_mut(), &spikes_copy, reward_signal, FRAME_DT);
         }
 
-        let motor_activity = net.read_motor();
+        let motor_activity = net.read_motor().to_vec();
         let base_motor = controller
             .decode_motor_activity_with_looming(
-                motor_activity,
-                cur_side.facing_right(),
+                &motor_activity,
+                effective_facing_right,
                 visual.looming_peak,
             )
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
         let mut motor_state = match cpg_scheduler.as_mut() {
             Some(sched) => sched.apply_additive(
                 base_motor,
-                motor_activity,
-                cur_side.facing_right(),
+                &motor_activity,
+                effective_facing_right,
                 visual.looming_peak,
             ),
             None => base_motor,
         };
-        let matchup_signals = if config.enable_pose_defense {
-            let (left_pose, right_pose) = extract_heuristic_poses(&frames.play_area);
-            let (self_pose, opp_pose) = if cur_side.facing_right() {
-                (left_pose, right_pose)
-            } else {
-                (right_pose, left_pose)
-            };
-            let spark = detect_block_spark(&frames.play_area);
-            let sig = pose_classifier.update(
-                self_pose.as_ref(),
-                opp_pose.as_ref(),
-                cur_side.facing_right(),
-                spark,
-            );
-            motor_state = apply_matchup_defense_reflex(motor_state, &sig, cur_side.facing_right());
+        let active_cpg_motif = cpg_scheduler
+            .as_ref()
+            .and_then(|s| s.active_motif_name().map(str::to_string));
+        let matchup_signals = if let Some(sig) = bridge_matchup {
+            if config.enable_pose_defense {
+                motor_state =
+                    apply_matchup_defense_reflex(motor_state, &sig, effective_facing_right);
+            }
             sig
+        } else if config.enable_pose_defense {
+            if let Some(frames) = frames_opt.as_ref() {
+                let (left_pose, right_pose) = extract_heuristic_poses(&frames.play_area);
+                let (self_pose, opp_pose) = if effective_facing_right {
+                    (left_pose, right_pose)
+                } else {
+                    (right_pose, left_pose)
+                };
+                let spark = detect_block_spark(&frames.play_area);
+                let sig = pose_classifier.update(
+                    self_pose.as_ref(),
+                    opp_pose.as_ref(),
+                    effective_facing_right,
+                    spark,
+                );
+                motor_state =
+                    apply_matchup_defense_reflex(motor_state, &sig, effective_facing_right);
+                sig
+            } else {
+                MatchupSignals::default()
+            }
         } else {
             MatchupSignals::default()
         };
@@ -758,6 +829,11 @@ pub fn run_engine_loop(
         }
         let last_spikes = net.last_spike_count();
         let inst_hz = net.mean_firing_rate_hz(FRAME_DT);
+        if cur_auto_homeostasis {
+            let new_gain = homeostasis.update(net.params().synaptic_gain, inst_hz);
+            net.params_mut().synaptic_gain = new_gain;
+        }
+        let effective_gain = net.params().synaptic_gain;
         total_spikes += last_spikes;
         rate_sum_hz += inst_hz;
         step_idx += 1;
@@ -808,8 +884,17 @@ pub fn run_engine_loop(
             p_stats.stagnation_frames = dopamine.stagnation_frames();
             snap.plasticity = p_stats;
             snap.learning_enabled = cur_learning;
+            snap.effective_synaptic_gain = effective_gain;
+            snap.active_cpg_motif = active_cpg_motif;
+            snap.bridge_connected = bridge_connected;
+            snap.bridge_packets = bridge_packets;
             snap.status_line = if config.headless {
                 format!("Running Headless ({})", cur_side.label())
+            } else if bridge_connected {
+                format!(
+                    "Running Live + UDP Bridge ({}) — F12 to stop",
+                    cur_side.label()
+                )
             } else {
                 format!("Running Live ({}) — F12 to stop", cur_side.label())
             };
@@ -875,6 +960,7 @@ impl EngineHandle {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let live_controls = Arc::new(Mutex::new(LiveControlUpdates {
             synaptic_gain: config.synaptic_gain,
+            auto_homeostasis: config.auto_homeostasis,
             learning_enabled: config.train_rstdp,
             learning_rate: config.learning_rate,
             side: config.side,
@@ -911,12 +997,14 @@ impl EngineHandle {
     pub fn update_controls(
         &self,
         synaptic_gain: f64,
+        auto_homeostasis: bool,
         learning_enabled: bool,
         learning_rate: f64,
         side: Side,
     ) {
         let mut ctrl = self.live_controls.lock().unwrap_or_else(|e| e.into_inner());
         ctrl.synaptic_gain = synaptic_gain;
+        ctrl.auto_homeostasis = auto_homeostasis;
         ctrl.learning_enabled = learning_enabled;
         ctrl.learning_rate = learning_rate;
         ctrl.side = side;
@@ -1019,6 +1107,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let ctrl = Arc::new(Mutex::new(LiveControlUpdates {
             synaptic_gain: 1.0,
+            auto_homeostasis: false,
             learning_enabled: true,
             learning_rate: 0.08,
             side: Side::P1,

@@ -4,6 +4,13 @@ All notable changes to `flybrain-tekken` are documented in this file.
 
 ## [Unreleased]
 
+### Added — Bio-Hybrid Upgrade: Character Movelist Importer, Auto-Homeostasis & Offline UDP State Bridge
+- **Tekken 8 live focus & P2 controller binding (`src/control.rs`, `src/engine.rs`, `src/ui.rs`):** Normalized foreground window matching (`TEKKEN™8` matches `TEKKEN 8`) and added **`Bind Controller: Press Start (F10)`** (in-app button + global `F10` hotkey) to pulse Xbox `Start` on the virtual controller and clear Tekken 8's P2 controller-binding popup.
+- **Homeostatic synaptic-gain regulation (`HomeostaticGainController` in `src/sim.rs`, `--auto-homeostasis`):** Keeps the 11.4k-neuron MaleCNS connectome inside a healthy `15–25 Hz` responsive firing band with an automatic seizure brake (`>42 Hz`), preventing sub-threshold `0% DN` stalls and `90+ Hz` Mushroom Body runaway.
+- **Character Movelist Importer & Jun Kazama Preset (`src/movelist.rs`, `src/cpg.rs`, `--movelist`):** Parses TekkenDocs / Wavu Wiki JSON & CSV movelists and standard Tekken notation (`1,2,2`, `d/f+1`, `f,f+2`, `d/b+3`, `u/f+4`, `ws+4`, `1+2`, etc.) into role-tagged `CpgBank` motifs with round-robin move rotation per `DN*` channel; includes a built-in 19-move **Jun Kazama** preset and an in-app **Movelist & Offline Bridge** tab.
+- **Optional Offline Tekken 8 UDP State Bridge (`src/state_bridge.rs`, `--bridge`, `--reaction-delay`):** Non-blocking local UDP telemetry receiver (`127.0.0.1:17888`, Vision fallback) with a `16`-frame (~267 ms) `BiologicalReactionBuffer` that delays opponent attack/hit-level/frame-advantage cues for human-like reactions while keeping `flybrain-tekken` 100% free of process-memory reading or DLL injection.
+- **Robust HP-bar band scanning (`src/vision.rs`):** Locks onto the densest horizontal band inside tall/loose HP ROIs with leading bezel tolerance so health bars track accurately without pixel-tight boxes.
+
 ### Added — Phase 4 (Part 2): Anti-Stall Two-Timescale R-STDP, Imitation Prior, Additive CPG & Eval Harness
 - **Anti-stall & balanced dopamine shaping (`DopamineShaper` in `src/plasticity.rs`):** Adds a neutral stagnation negative-dopamine drip (`-0.12/s` after `6.0 s` without HP change), balanced dealt/taken rewards (`+1.6` / `-1.4`), and negative timeout penalties (`-1.0`).
 - **Two-timescale Mushroom Body plasticity + `w_prior` homeostatic pull (`src/plasticity.rs`):** Splits plastic `KC -> MBON` synapses into persistent slow weights with soft homeostatic decay toward `w_prior` (`--homeostatic-lambda`, biological KL regularization) plus fast match-local within-set offsets (`--fast-lr`), with v2 checkpoint serialization (v1 backward-compatible) and `--prior`.

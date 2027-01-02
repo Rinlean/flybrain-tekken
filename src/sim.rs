@@ -1,5 +1,66 @@
 use crate::connectome::{Connectome, CsrMatrix};
 
+/// Homeostatic synaptic-gain regulator keeping large biological connectomes
+/// (e.g. MaleCNS v1.0) inside a healthy responsive firing-rate band (`12–28 Hz`)
+/// without going sub-threshold (`0% DN`) or entering recurrent Mushroom Body seizure (`>45 Hz`).
+#[derive(Debug, Clone, Copy)]
+pub struct HomeostaticGainController {
+    pub target_hz: f64,
+    pub min_gain: f64,
+    pub max_gain: f64,
+    pub seizure_hz: f64,
+    rate_ema_hz: f64,
+    initialized: bool,
+}
+
+impl Default for HomeostaticGainController {
+    fn default() -> Self {
+        Self {
+            target_hz: 18.0,
+            min_gain: 0.40,
+            max_gain: 2.65,
+            seizure_hz: 42.0,
+            rate_ema_hz: 18.0,
+            initialized: false,
+        }
+    }
+}
+
+impl HomeostaticGainController {
+    pub fn reset(&mut self) {
+        self.initialized = false;
+        self.rate_ema_hz = self.target_hz;
+    }
+
+    /// Update synaptic gain from the latest instantaneous network firing rate (Hz).
+    pub fn update(&mut self, current_gain: f64, inst_rate_hz: f64) -> f64 {
+        if !inst_rate_hz.is_finite() || !current_gain.is_finite() {
+            return current_gain.clamp(self.min_gain, self.max_gain);
+        }
+        if !self.initialized {
+            self.rate_ema_hz = inst_rate_hz;
+            self.initialized = true;
+        } else {
+            self.rate_ema_hz = 0.85 * self.rate_ema_hz + 0.15 * inst_rate_hz;
+        }
+
+        let mut gain = current_gain.clamp(self.min_gain, self.max_gain);
+        if inst_rate_hz >= self.seizure_hz {
+            // Immediate inhibitory brake against runaway MB/CX oscillation.
+            gain *= 0.88;
+        } else if self.rate_ema_hz < self.target_hz * 0.72 {
+            gain += 0.020;
+        } else if self.rate_ema_hz > self.target_hz * 1.35 {
+            gain -= 0.030;
+        }
+        gain.clamp(self.min_gain, self.max_gain)
+    }
+
+    pub fn rate_ema_hz(&self) -> f64 {
+        self.rate_ema_hz
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct LIFParams {
     pub tau_mem: f64,

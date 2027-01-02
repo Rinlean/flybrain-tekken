@@ -456,9 +456,45 @@ pub fn health_fraction(frame: &Frame, anchor: Anchor, min_col_fill: f64, max_gap
 
     let w = frame.width;
     let h = frame.height;
-    let min_hits = (min_col_fill * h as f64).ceil() as usize;
+
+    // When the user draws a loose/tall ROI around Tekken 8's thin HP strip,
+    // lock onto the densest horizontal band so dark HUD padding above/below doesn't
+    // starve the column-fill threshold.
+    let (row_start, row_end) = if h > 16 {
+        let band_h = (h / 3).clamp(8, 16);
+        let mut row_counts = vec![0usize; h];
+        for (row, count_slot) in row_counts.iter_mut().enumerate().take(h) {
+            let row_off = row * w;
+            let mut c = 0usize;
+            for col in 0..w {
+                let off = (row_off + col) * 4;
+                if is_healthy_bar_pixel(frame.bgra[off], frame.bgra[off + 1], frame.bgra[off + 2]) {
+                    c += 1;
+                }
+            }
+            *count_slot = c;
+        }
+        let mut best_start = 0usize;
+        let mut window_sum: usize = row_counts[..band_h].iter().sum();
+        let mut best_sum = window_sum;
+        for s in 1..=(h - band_h) {
+            window_sum = window_sum + row_counts[s + band_h - 1] - row_counts[s - 1];
+            if window_sum > best_sum {
+                best_sum = window_sum;
+                best_start = s;
+            }
+        }
+        (best_start, best_start + band_h)
+    } else {
+        (0, h)
+    };
+
+    let band_len = (row_end - row_start).max(1);
+    let min_hits = (min_col_fill * band_len as f64).ceil() as usize;
+    let max_leading_pad = (w / 16).min(16);
 
     let mut gap = 0usize;
+    let mut first_filled: Option<usize> = None;
     let mut last_filled: isize = -1;
 
     for step in 0..w {
@@ -468,7 +504,7 @@ pub fn health_fraction(frame: &Frame, anchor: Anchor, min_col_fill: f64, max_gap
         };
 
         let mut hits = 0usize;
-        for row in 0..h {
+        for row in row_start..row_end {
             let off = (row * w + col) * 4;
             let b = frame.bgra[off];
             let g = frame.bgra[off + 1];
@@ -485,8 +521,15 @@ pub fn health_fraction(frame: &Frame, anchor: Anchor, min_col_fill: f64, max_gap
         };
 
         if is_filled {
+            if first_filled.is_none() {
+                first_filled = Some(step);
+            }
             last_filled = step as isize;
             gap = 0;
+        } else if first_filled.is_none() {
+            if step >= max_leading_pad {
+                break;
+            }
         } else {
             gap += 1;
             if gap > max_gap {
@@ -495,7 +538,13 @@ pub fn health_fraction(frame: &Frame, anchor: Anchor, min_col_fill: f64, max_gap
         }
     }
 
-    (last_filled + 1) as f64 / w as f64
+    if last_filled < 0 {
+        0.0
+    } else {
+        let start = first_filled.unwrap_or(0);
+        let span = (w.saturating_sub(start)).max(1);
+        ((last_filled as usize + 1).saturating_sub(start)) as f64 / span as f64
+    }
 }
 
 #[derive(Debug, Clone)]

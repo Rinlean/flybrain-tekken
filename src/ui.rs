@@ -17,12 +17,15 @@ use crate::engine::{
     TelemetrySnapshot, FRAME_DT, RASTER_HISTORY, RASTER_NEURONS, TRACE_HISTORY,
 };
 use crate::imitation::{train_imitation_prior, ImitationConfig, RecordingFile};
+use crate::movelist::CharacterMovelist;
+use crate::state_bridge::{DEFAULT_BRIDGE_ADDR, DEFAULT_REACTION_DELAY_FRAMES};
 use crate::vision::{Frame, OPTIC_GRID_H, OPTIC_GRID_W};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
     Dashboard,
     Calibrator,
+    MovelistAndBridge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,15 +132,25 @@ pub struct FlybrainApp {
     synapses_path: String,
     config_path: String,
     synaptic_gain: f64,
+    auto_homeostasis: bool,
     train_rstdp: bool,
     learning_rate: f64,
     checkpoint_path: String,
     enable_cpg: bool,
+    include_movement_cpg: bool,
     enable_pose_defense: bool,
     record_gameplay: bool,
     recording_path: String,
     prior_path: String,
     cpg_path: String,
+
+    // Character movelist & offline UDP state bridge
+    movelist: CharacterMovelist,
+    movelist_import_path: String,
+    movelist_status: String,
+    enable_udp_bridge: bool,
+    bridge_addr: String,
+    reaction_delay_frames: usize,
 
     // Running simulation handle + cached snapshot
     engine: Option<EngineHandle>,
@@ -211,15 +224,25 @@ impl FlybrainApp {
             synapses_path,
             config_path: initial.config_path.to_string_lossy().to_string(),
             synaptic_gain: initial.synaptic_gain,
+            auto_homeostasis: true,
             train_rstdp: initial.train_rstdp,
             learning_rate: initial.learning_rate,
             checkpoint_path,
-            enable_cpg: initial.enable_default_cpg || PathBuf::from(&cpg_path).exists(),
+            enable_cpg: true,
+            include_movement_cpg: true,
             enable_pose_defense: initial.enable_pose_defense,
             record_gameplay: false,
             recording_path,
             prior_path,
             cpg_path,
+            movelist: CharacterMovelist::jun_kazama_preset(),
+            movelist_import_path: String::new(),
+            movelist_status: "Loaded built-in Jun Kazama preset (19 moves).".to_string(),
+            enable_udp_bridge: initial.bridge_addr.is_some(),
+            bridge_addr: initial
+                .bridge_addr
+                .unwrap_or_else(|| DEFAULT_BRIDGE_ADDR.to_string()),
+            reaction_delay_frames: initial.reaction_delay_frames.max(DEFAULT_REACTION_DELAY_FRAMES),
             engine: None,
             snapshot: TelemetrySnapshot::default(),
             last_focus_check: Instant::now() - Duration::from_secs(1),
@@ -267,12 +290,25 @@ impl FlybrainApp {
             None
         };
         let cpg_candidate = PathBuf::from(self.cpg_path.trim());
-        let cpg_bank_path =
-            if self.enable_cpg && !self.cpg_path.trim().is_empty() && cpg_candidate.exists() {
-                Some(cpg_candidate)
+        let (cpg_bank_path, cpg_bank_override) = if self.enable_cpg {
+            if !self.movelist.moves.is_empty() {
+                (
+                    None,
+                    Some(self.movelist.to_cpg_bank(self.include_movement_cpg)),
+                )
+            } else if !self.cpg_path.trim().is_empty() && cpg_candidate.exists() {
+                (Some(cpg_candidate), None)
             } else {
-                None
-            };
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        let bridge_addr = if self.enable_udp_bridge && !self.bridge_addr.trim().is_empty() {
+            Some(self.bridge_addr.trim().to_string())
+        } else {
+            None
+        };
 
         EngineConfig {
             headless: self.headless,
@@ -282,14 +318,18 @@ impl FlybrainApp {
             capture_backend: self.capture_backend,
             connectome,
             synaptic_gain: self.synaptic_gain,
+            auto_homeostasis: self.auto_homeostasis,
             train_rstdp: self.train_rstdp,
             learning_rate: self.learning_rate,
             checkpoint_path,
             prior_checkpoint_path,
             record_path,
             cpg_bank_path,
+            cpg_bank_override,
             enable_default_cpg: self.enable_cpg,
             enable_pose_defense: self.enable_pose_defense,
+            bridge_addr,
+            reaction_delay_frames: self.reaction_delay_frames,
             max_steps: None,
             pace_headless: true,
             ..EngineConfig::default()
@@ -585,11 +625,30 @@ impl FlybrainApp {
 
             ui.separator();
             ui.strong("Neural & R-STDP Controls");
-            ui.add(
-                egui::Slider::new(&mut self.synaptic_gain, 0.2..=3.0)
-                    .text("Synaptic Gain")
-                    .fixed_decimals(2),
+            ui.checkbox(
+                &mut self.auto_homeostasis,
+                "Auto-Homeostasis (15-25 Hz target)",
+            )
+            .on_hover_text(
+                "Automatically regulates synaptic gain so MaleCNS stays responsive without seizing.",
             );
+            ui.add_enabled_ui(!self.auto_homeostasis, |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.synaptic_gain, 0.2..=3.0)
+                        .text("Synaptic Gain")
+                        .fixed_decimals(2),
+                );
+            });
+            if is_running && self.auto_homeostasis {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Effective Gain: {:.2}",
+                        self.snapshot.effective_synaptic_gain
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(120, 210, 255)),
+                );
+            }
             ui.checkbox(&mut self.train_rstdp, "R-STDP Plasticity (KC -> MBON)");
             ui.add(
                 egui::Slider::new(&mut self.learning_rate, 0.005..=0.20)
@@ -610,10 +669,31 @@ impl FlybrainApp {
             }
 
             ui.separator();
-            ui.strong("Combat, Recording & Imitation");
+            ui.strong("Combat, Movelist & Imitation");
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Movelist: {} ({})",
+                        self.movelist.character,
+                        self.movelist.moves.len()
+                    ))
+                    .small()
+                    .color(Color32::from_rgb(130, 225, 165)),
+                );
+                if ui.small_button("Edit").clicked() {
+                    self.active_tab = ActiveTab::MovelistAndBridge;
+                }
+            });
+            if let Some(active_mv) = self.snapshot.active_cpg_motif.as_deref() {
+                ui.label(
+                    egui::RichText::new(format!("Active CPG: {active_mv}"))
+                        .small()
+                        .color(Color32::from_rgb(255, 210, 110)),
+                );
+            }
             ui.add_enabled_ui(!is_running, |ui| {
-                ui.checkbox(&mut self.enable_cpg, "Additive CPG Motifs");
-                ui.checkbox(&mut self.enable_pose_defense, "Pose Defense Reflexes");
+                ui.checkbox(&mut self.enable_cpg, "Character Movelist CPGs");
+                ui.checkbox(&mut self.enable_pose_defense, "Pose / Matchup Defense");
                 ui.checkbox(&mut self.record_gameplay, "Record Gameplay (on Stop)");
             });
             let has_rec = PathBuf::from(self.recording_path.trim()).exists();
@@ -983,6 +1063,7 @@ impl eframe::App for FlybrainApp {
         if let Some(handle) = self.engine.as_ref() {
             handle.update_controls(
                 self.synaptic_gain,
+                self.auto_homeostasis,
                 self.train_rstdp,
                 self.learning_rate,
                 self.side,
@@ -1012,6 +1093,11 @@ impl eframe::App for FlybrainApp {
                     ActiveTab::Calibrator,
                     "Visual ROI Calibrator",
                 );
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    ActiveTab::MovelistAndBridge,
+                    "Movelist & Offline Bridge",
+                );
             });
             ui.separator();
 
@@ -1024,8 +1110,211 @@ impl eframe::App for FlybrainApp {
                 ActiveTab::Calibrator => {
                     self.draw_calibrator(ui, &ctx);
                 }
+                ActiveTab::MovelistAndBridge => {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.draw_movelist_and_bridge(ui);
+                    });
+                }
             }
         });
+    }
+}
+
+impl FlybrainApp {
+    fn draw_movelist_and_bridge(&mut self, ui: &mut egui::Ui) {
+        let is_running = self.engine.as_ref().is_some_and(|e| e.is_running());
+
+        egui::Frame::group(ui.style())
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.heading("Character Movelist -> CPG Bank");
+                ui.label(
+                    egui::RichText::new(
+                        "Import any TekkenDocs / Wavu Wiki JSON or CSV movelist (or use the built-in Jun Kazama preset). Descending motor neurons trigger tactical roles and rotate through your character's real moves.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.add_space(6.0);
+
+                ui.add_enabled_ui(!is_running, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("Load Jun Kazama (Built-in)").clicked() {
+                            self.movelist = CharacterMovelist::jun_kazama_preset();
+                            self.movelist_status = format!(
+                                "Loaded built-in {} preset ({} moves).",
+                                self.movelist.character,
+                                self.movelist.moves.len()
+                            );
+                        }
+                        ui.checkbox(
+                            &mut self.include_movement_cpg,
+                            "Include Movement CPGs (KBD / Dash-Block / SS)",
+                        );
+                        if ui.button("Save Compiled CPG Bank").clicked() {
+                            let bank = self.movelist.to_cpg_bank(self.include_movement_cpg);
+                            let path = PathBuf::from(self.cpg_path.trim());
+                            match bank.save(&path) {
+                                Ok(()) => {
+                                    self.movelist_status = format!(
+                                        "Saved {} CPG motifs to {}",
+                                        bank.motifs.len(),
+                                        path.display()
+                                    );
+                                }
+                                Err(err) => {
+                                    self.movelist_status = format!("Save failed: {err}");
+                                }
+                            }
+                        }
+                    });
+
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Import JSON / CSV file:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.movelist_import_path)
+                                .desired_width(340.0)
+                                .hint_text("e.g. configs/jun_tekkendocs.json or movelist.csv"),
+                        );
+                        if ui.button("Import Movelist").clicked() {
+                            let p = PathBuf::from(self.movelist_import_path.trim());
+                            match CharacterMovelist::load_from_file(&p) {
+                                Ok(ml) => {
+                                    self.movelist_status = format!(
+                                        "Imported {} ({} moves parsed, {} stance/unsupported skipped).",
+                                        ml.character,
+                                        ml.moves.len(),
+                                        ml.skipped_count
+                                    );
+                                    self.movelist = ml;
+                                }
+                                Err(err) => {
+                                    self.movelist_status = format!("Import failed: {err}");
+                                }
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(4.0);
+                ui.colored_label(Color32::from_rgb(130, 225, 165), &self.movelist_status);
+                ui.add_space(6.0);
+
+                egui::Grid::new("movelist_table")
+                    .striped(true)
+                    .min_col_width(70.0)
+                    .show(ui, |ui| {
+                        ui.strong("Command");
+                        ui.strong("Move Name");
+                        ui.strong("Hit");
+                        ui.strong("Startup");
+                        ui.strong("On Block");
+                        ui.strong("Tactical Role");
+                        ui.strong("DN Ch");
+                        ui.end_row();
+
+                        for m in &self.movelist.moves {
+                            ui.monospace(&m.command);
+                            ui.label(&m.name);
+                            ui.label(&m.hit_level);
+                            ui.label(
+                                m.startup
+                                    .map(|v| format!("i{v}"))
+                                    .unwrap_or_else(|| "-".to_string()),
+                            );
+                            ui.label(
+                                m.on_block
+                                    .map(|v| {
+                                        if v > 0 {
+                                            format!("+{v}")
+                                        } else {
+                                            v.to_string()
+                                        }
+                                    })
+                                    .unwrap_or_else(|| "-".to_string()),
+                            );
+                            ui.label(m.role.label());
+                            ui.label(format!("Ch {}", m.role.trigger_channel()));
+                            ui.end_row();
+                        }
+                    });
+            });
+
+        ui.add_space(10.0);
+
+        egui::Frame::group(ui.style())
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.heading("Offline Tekken 8 State Bridge (Local UDP)");
+                ui.label(
+                    egui::RichText::new(
+                        "Optional offline-only telemetry receiver. Keeps flybrain-tekken 100% free of process memory reading while letting an external Practice/UE4SS exporter stream clean frame data. Automatically falls back to Vision when no packets arrive.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.add_space(6.0);
+
+                ui.add_enabled_ui(!is_running, |ui| {
+                    ui.checkbox(
+                        &mut self.enable_udp_bridge,
+                        "Enable Local UDP State Bridge (with Vision fallback)",
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("Listen Address:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.bridge_addr)
+                                .desired_width(180.0),
+                        );
+                    });
+                    let mut delay_u32 = self.reaction_delay_frames as u32;
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut delay_u32, 0..=30)
+                                    .text("Human Reaction Delay (frames)"),
+                            )
+                            .changed()
+                        {
+                            self.reaction_delay_frames = delay_u32 as usize;
+                        }
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "(~{} ms — prevents bot-like 1f reactions)",
+                                (self.reaction_delay_frames as f64 * 1000.0 / 60.0).round() as u32
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                    });
+                });
+
+                ui.add_space(4.0);
+                let (b_txt, b_col) = if self.snapshot.bridge_connected {
+                    (
+                        format!(
+                            "Bridge Status: Connected ({} packets received)",
+                            self.snapshot.bridge_packets
+                        ),
+                        Color32::from_rgb(90, 230, 130),
+                    )
+                } else if self.enable_udp_bridge {
+                    (
+                        format!(
+                            "Bridge Status: Listening on {} (using Vision fallback until packets arrive)",
+                            self.bridge_addr
+                        ),
+                        Color32::from_rgb(245, 195, 85),
+                    )
+                } else {
+                    (
+                        "Bridge Status: Disabled (Vision-only mode)".to_string(),
+                        Color32::from_gray(160),
+                    )
+                };
+                ui.colored_label(b_col, b_txt);
+            });
     }
 }
 

@@ -540,8 +540,17 @@ impl CpgScheduler {
     }
 
     fn select_triggered_motif(&self, motor_activity: &[f64]) -> Option<usize> {
+        let len = self.bank.motifs.len();
+        if len == 0 {
+            return None;
+        }
+        // Round-robin offset across triggers so multiple moves bound to the same DN* channel
+        // rotate organically instead of always repeating only the first motif in the list.
+        let offset = (self.total_triggers as usize) % len;
         let mut best: Option<(usize, f64)> = None;
-        for (idx, motif) in self.bank.motifs.iter().enumerate() {
+        for step in 0..len {
+            let idx = (offset + step) % len;
+            let motif = &self.bank.motifs[idx];
             if self.cooldowns[idx] > 0 || motif.steps.is_empty() {
                 continue;
             }
