@@ -103,6 +103,10 @@ struct Args {
     #[arg(long)]
     checkpoint: Option<PathBuf>,
 
+    /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI
+    #[arg(long)]
+    ui: bool,
+
     /// Run offline left/right LC -> DN impulse-response validation and exit
     #[arg(long)]
     validate_impulse: bool,
@@ -188,6 +192,24 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     }
 
     let side: EngineSide = args.side.into();
+    if args.ui {
+        let ui_cfg = EngineConfig {
+            headless: args.headless,
+            side,
+            no_focus_guard: args.no_focus_guard,
+            config_path: args.config,
+            capture_backend: args.capture.into(),
+            connectome: source,
+            synaptic_gain: args.synaptic_gain,
+            train_rstdp: args.train,
+            learning_rate: args.learning_rate,
+            checkpoint_path: args.checkpoint,
+            max_steps: None,
+            pace_headless: true,
+        };
+        return flybrain_tekken::ui::run_desktop_ui(ui_cfg);
+    }
+
     let max_steps = args.steps.or(if args.headless { Some(120) } else { None });
     let stop_flag = Arc::new(AtomicBool::new(false));
     {

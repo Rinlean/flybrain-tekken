@@ -1,21 +1,21 @@
 # flybrain-tekken
 
 [![CI](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml/badge.svg)](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml)
-[![Progress](https://img.shields.io/badge/Core_Progress-80%25_(4%2F5_Phases)-brightgreen)](#project-progress)
+[![Progress](https://img.shields.io/badge/Core_Progress-90%25_(Phase_4_In_Progress)-brightgreen)](#project-progress)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#prerequisites)
 
 Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**) into a real-time leaky integrate-and-fire (LIF) spiking neural network in **Rust** and let its descending motor neurons play **Tekken 8** through a virtual Xbox 360 controller.
 
-> **Status: Phase 3 Complete — Fly-Vision Front-End & Fighting-Game I/O** *(experimental side project)*
-> Runs end-to-end in native Rust with a retinotopic `16×8` optical-flow & `LPLC2`-inspired radial looming encoder mapped onto left/right `LC*` visual neurons, a Tekken-native stateful motor decoder (sidestep tap vs. crouch hold, `1+2`/`3+4` chords, block-on-looming bias), and DXGI Desktop Duplication capture with GDI fallback (`~0.42 ms/frame` on the 11,446-neuron / 330,104-synapse MaleCNS v1.0 connectome vs. the `16.67 ms` 60 Hz budget). The original Python v1 prototype is preserved at git tag `v1-python`.
+> **Status: Phase 4 In Progress — Native `egui` Desktop App & Mushroom Body R-STDP** *(experimental side project)*
+> Launch the native Rust desktop studio with `cargo run --release -- --ui` for guided setup, drag-to-calibrate ROI picking, live 60 FPS neural telemetry (spike raster, `16×8` fly-vision heatmap, virtual gamepad), and three-factor Mushroom Body (`KC → MBON`) R-STDP learning with persistent checkpoints (`~0.52 ms/frame` on the 11,446-neuron / 330,104-synapse MaleCNS v1.0 connectome vs. the `16.67 ms` 60 Hz budget). The original Python v1 prototype is preserved at git tag `v1-python`.
 
 ---
 
 ## Project Progress
 
-**Core Roadmap (Phases 0–4):** `████████████████████████░░░░░░` **80%** (`4 / 5` core phases complete)
+**Core Roadmap (Phases 0–4):** `███████████████████████████░░░` **90%** (`Phase 4` core UI + R-STDP complete; imitation/CPG remaining)
 
 | Phase | Milestone | Status | Highlights |
 | :--- | :--- | :--- | :--- |
@@ -23,7 +23,7 @@ Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**)
 | **Phase 1** | v1 Foundation & Rust Port | ✅ Complete | Event-driven CSR LIF (`16×` sub-stepping), pure-Rust vision, Win32 capture, `vigem-client` digital D-pad, focus guard + `F12` kill-switch |
 | **Phase 2** | Real *Drosophila* Connectome | ✅ Complete | MaleCNS v1.0 GCS fetcher, 11.4k-neuron / 330k-synapse `LC*/CX/MB/DN*` subnetwork, Dale's-law NT polarity, `--validate-impulse` |
 | **Phase 3** | Fly-Vision Front-End & I/O | ✅ Complete | `16×8` retinotopic optical flow & `LPLC2` radial looming -> `LC*(L/R)`, DXGI Desktop Duplication capture (`--capture auto\|dxgi\|gdi`), stateful motor decoder (hold/tap, `1+2`/`3+4` chords, block-on-looming) |
-| **Phase 4** | Native UI, R-STDP & Telemetry | 🔜 Next | Native `egui` desktop app (guided setup, ROI picker, P1/P2 & live controls, 60 FPS neural dashboard), Mushroom Body R-STDP checkpoints, `--record`/`--imitate`, CPG motifs |
+| **Phase 4** | Native UI, R-STDP & Telemetry | 🚧 In Progress | ✅ Native `egui`/`eframe` desktop app (`--ui`: drag-to-calibrate ROI picker, 60 FPS spike raster, fly-vision heatmap, virtual gamepad) + ✅ Mushroom Body (`KC → MBON`) R-STDP (`--train --checkpoint`); remaining: `--record`/`--imitate`, CPG motifs, 10-round eval harness |
 | **Phase 5** | Matchup Visual Cortex *(Optional)* | 🧪 Optional | Pose + temporal move classifier, Practice frame-data auto-labeler, working-memory interneurons, KBD/defense CPGs |
 
 See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full milestone breakdown and definition of done.
@@ -58,7 +58,13 @@ flowchart LR
 - **[ViGEmBus driver](https://github.com/nefarius/ViGEmBus/releases)** *(Windows only; required for live virtual controller mode, not needed for `--headless` or `cargo test`)*
 - **Tekken 8** set to **Borderless Windowed** mode *(required for live Win32 capture)*
 
-### 1. Test & Headless Benchmark (No Tekken 8 or ViGEmBus Required)
+### 1. Native Desktop App (Recommended)
+```bash
+cargo run --release -- --ui
+```
+Launches the native `egui`/`eframe` desktop studio with guided setup, drag-to-calibrate ROI picking, P1/P2 & live `synaptic_gain` controls, R-STDP checkpoint persistence, and the 60 FPS neural telemetry dashboard.
+
+### 2. Test & Headless Benchmark (No Tekken 8 or ViGEmBus Required)
 ```bash
 cargo test
 cargo run --release -- --headless --steps 120
@@ -111,6 +117,10 @@ cargo run --release -- --headless --steps 120
 | `--synapses <PATH>` | *(synthetic)* | Path to exported connectome synapses CSV (`pre_id,post_id,weight`; requires `--neurons`) |
 | `--synaptic-gain <F64>` | `1.0` | Synaptic gain multiplier for LIF voltage integration |
 | `--capture <auto\|dxgi\|gdi>` | `auto` | Screen capture backend in live mode (`auto` prefers DXGI Desktop Duplication with Win32 GDI fallback) |
+| `--train` | `false` | Enable three-factor Mushroom Body (`KC → MBON`) R-STDP online plasticity |
+| `--learning-rate <F64>` | `0.05` | R-STDP learning rate when `--train` is active |
+| `--checkpoint <PATH>` | *(none)* | Load existing R-STDP weights on startup and save updated weights on exit |
+| `--ui` | `false` | Launch the native `egui`/`eframe` desktop studio, ROI calibrator, and 60 FPS telemetry dashboard |
 | `--validate-impulse` | `false` | Run offline left/right `LC → DN` impulse-response lateralization check and exit |
 
 ---
