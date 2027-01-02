@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pose::{MatchupSignals, ThrowBreak};
 
+pub const VK_F10: i32 = 0x79;
 pub const VK_F12: i32 = 0x7B;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,7 +524,23 @@ pub fn apply_matchup_defense_reflex(
     base
 }
 
-/// Return true if the Windows foreground window title contains `window_title_substr` (case-insensitive).
+fn normalize_window_title(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+pub(crate) fn window_title_matches(actual_title: &str, expected_substr: &str) -> bool {
+    let needle = normalize_window_title(expected_substr);
+    if needle.is_empty() {
+        return false;
+    }
+    normalize_window_title(actual_title).contains(&needle)
+}
+
+/// Return true if the Windows foreground window title contains `window_title_substr`
+/// (case-insensitive, ignoring punctuation/trademark symbols and spaces — e.g. matches `TEKKEN™8` against `TEKKEN 8`).
 pub fn is_tekken_focused(window_title_substr: &str) -> bool {
     #[cfg(windows)]
     {
@@ -545,9 +562,7 @@ pub fn is_tekken_focused(window_title_substr: &str) -> bool {
                 return false;
             }
             let title = String::from_utf16_lossy(&buf[..copied as usize]);
-            title
-                .to_ascii_lowercase()
-                .contains(&window_title_substr.to_ascii_lowercase())
+            window_title_matches(&title, window_title_substr)
         }
     }
     #[cfg(not(windows))]
@@ -620,6 +635,17 @@ impl VigemGamepad {
         };
         let _ = self.target.update(&report);
     }
+
+    fn send_start(&mut self, pressed: bool) {
+        use vigem_client::{XButtons, XGamepad};
+        let report = XGamepad {
+            buttons: XButtons {
+                raw: if pressed { XButtons::START } else { 0 },
+            },
+            ..Default::default()
+        };
+        let _ = self.target.update(&report);
+    }
 }
 
 pub struct TekkenController {
@@ -679,6 +705,16 @@ impl TekkenController {
             gp.send(state);
         }
         self.last_state = state;
+    }
+
+    pub fn send_start_button(&mut self, pressed: bool) {
+        #[cfg(windows)]
+        if let Some(gp) = self.gamepad.as_mut() {
+            gp.send_start(pressed);
+        }
+        if !pressed {
+            self.last_state = MotorState::default();
+        }
     }
 
     pub fn apply_motor_activity(
@@ -764,6 +800,9 @@ mod tests {
         ctrl.release_all();
         assert_eq!(ctrl.last_state(), MotorState::default());
         assert!(!is_tekken_focused("__unlikely_window_title_xyz__"));
+        assert!(window_title_matches("TEKKEN\u{2122}8  ", "TEKKEN 8"));
+        assert!(window_title_matches("TEKKEN 8", "TEKKEN 8"));
+        assert!(!window_title_matches("flybrain-tekken - Arke", "TEKKEN 8"));
     }
 
     #[test]

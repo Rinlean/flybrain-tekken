@@ -474,6 +474,24 @@ impl FlybrainApp {
                 }
             }
 
+            if is_running && !self.headless {
+                ui.add_space(4.0);
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 28.0],
+                        egui::Button::new("Bind Controller: Press Start (F10)"),
+                    )
+                    .on_hover_text(
+                        "Pulses Xbox Start on the virtual controller once TEKKEN 8 is focused (or press F10 while in TEKKEN 8).",
+                    )
+                    .clicked()
+                {
+                    if let Some(h) = self.engine.as_ref() {
+                        h.request_start_pulse();
+                    }
+                }
+            }
+
             ui.add_space(4.0);
             let status_color = if self.snapshot.last_error.is_some() {
                 Color32::from_rgb(245, 95, 95)

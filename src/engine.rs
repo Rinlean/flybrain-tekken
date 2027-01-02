@@ -15,7 +15,7 @@ use crate::connectome::{
 };
 use crate::control::{
     apply_matchup_defense_reflex, is_kill_switch_pressed, is_tekken_focused, MotorState,
-    TekkenController, VK_F12,
+    TekkenController, VK_F10, VK_F12,
 };
 use crate::cpg::{CpgBank, CpgScheduler};
 use crate::imitation::{
@@ -229,6 +229,7 @@ pub struct LiveControlUpdates {
     pub learning_rate: f64,
     pub side: Side,
     pub save_checkpoint_request: Option<PathBuf>,
+    pub start_pulse_request: bool,
 }
 
 /// Extract `(bot_health_fraction, opponent_health_fraction)` without requiring
@@ -568,6 +569,9 @@ pub fn run_engine_loop(
     let mut damage_taken = 0.0f64;
     let mut was_focused = true;
     let mut stopped_by_f12 = false;
+    let mut pending_start_pulse = false;
+    let mut start_pulse_frames_left = 0u8;
+    let mut prev_f10 = false;
     let mut sensory_values = vec![0.0f64; n_sensory];
     let mut round_elapsed_secs = 0.0f64;
     let mut recording = config
@@ -577,7 +581,7 @@ pub fn run_engine_loop(
 
     while !stop_flag.load(Ordering::SeqCst) && config.max_steps.is_none_or(|limit| step_idx < limit)
     {
-        // Pull live parameter updates (synaptic gain, R-STDP toggle, side, checkpoint save)
+        // Pull live parameter updates (synaptic gain, R-STDP toggle, side, checkpoint save, Start bind)
         let (cur_side, cur_learning) = {
             let mut ctrl = live_controls.lock().unwrap_or_else(|e| e.into_inner());
             if ctrl.synaptic_gain.is_finite() && ctrl.synaptic_gain > 0.0 {
@@ -587,6 +591,10 @@ pub fn run_engine_loop(
             if let Some(save_path) = ctrl.save_checkpoint_request.take() {
                 let _ = plasticity.save_checkpoint(net.weights(), &save_path);
             }
+            if ctrl.start_pulse_request {
+                ctrl.start_pulse_request = false;
+                pending_start_pulse = true;
+            }
             (ctrl.side, ctrl.learning_enabled)
         };
 
@@ -595,6 +603,12 @@ pub fn run_engine_loop(
                 stopped_by_f12 = true;
                 break;
             }
+            let f10_now = is_kill_switch_pressed(VK_F10);
+            if f10_now && !prev_f10 {
+                pending_start_pulse = true;
+            }
+            prev_f10 = f10_now;
+
             if !config.no_focus_guard && !is_tekken_focused("TEKKEN 8") {
                 if was_focused {
                     controller.release_all();
@@ -605,12 +619,20 @@ pub fn run_engine_loop(
                     let mut snap = telemetry.lock().unwrap_or_else(|e| e.into_inner());
                     snap.paused_focus = true;
                     snap.motor_state = MotorState::default();
-                    snap.status_line = "Paused — waiting for TEKKEN 8 focus...".to_string();
+                    snap.status_line = if pending_start_pulse {
+                        "Start armed — click TEKKEN 8 to bind controller...".to_string()
+                    } else {
+                        "Paused — waiting for TEKKEN 8 focus...".to_string()
+                    };
                 }
                 thread::sleep(Duration::from_millis(50));
                 continue;
             }
             was_focused = true;
+            if pending_start_pulse {
+                pending_start_pulse = false;
+                start_pulse_frames_left = 10;
+            }
         }
 
         let t0 = Instant::now();
@@ -701,7 +723,15 @@ pub fn run_engine_loop(
         } else {
             MatchupSignals::default()
         };
-        controller.send_motor_state(motor_state);
+        if start_pulse_frames_left > 0 {
+            controller.send_start_button(true);
+            start_pulse_frames_left -= 1;
+            if start_pulse_frames_left == 0 {
+                controller.send_start_button(false);
+            }
+        } else {
+            controller.send_motor_state(motor_state);
+        }
 
         if let Some(rec) = recording.as_mut() {
             let recorded_motor = if config.headless {
@@ -849,6 +879,7 @@ impl EngineHandle {
             learning_rate: config.learning_rate,
             side: config.side,
             save_checkpoint_request: None,
+            start_pulse_request: false,
         }));
         let telemetry = Arc::new(Mutex::new(TelemetrySnapshot {
             running: true,
@@ -894,6 +925,11 @@ impl EngineHandle {
     pub fn request_save_checkpoint(&self, path: PathBuf) {
         let mut ctrl = self.live_controls.lock().unwrap_or_else(|e| e.into_inner());
         ctrl.save_checkpoint_request = Some(path);
+    }
+
+    pub fn request_start_pulse(&self) {
+        let mut ctrl = self.live_controls.lock().unwrap_or_else(|e| e.into_inner());
+        ctrl.start_pulse_request = true;
     }
 
     pub fn snapshot(&self) -> TelemetrySnapshot {
@@ -987,6 +1023,7 @@ mod tests {
             learning_rate: 0.08,
             side: Side::P1,
             save_checkpoint_request: None,
+            start_pulse_request: false,
         }));
         let tel = Arc::new(Mutex::new(TelemetrySnapshot::default()));
 

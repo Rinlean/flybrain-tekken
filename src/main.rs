@@ -444,6 +444,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         learning_rate: cfg.learning_rate,
         side: cfg.side,
         save_checkpoint_request: None,
+        start_pulse_request: false,
     }));
     let telemetry = Arc::new(Mutex::new(TelemetrySnapshot::default()));
 
