@@ -474,334 +474,423 @@ impl FlybrainApp {
     fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
         let is_running = self.engine.as_ref().is_some_and(|e| e.is_running());
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.heading("flybrain-tekken");
-            ui.label(
-                egui::RichText::new("Drosophila Connectome LIF Runtime")
-                    .small()
-                    .weak(),
-            );
-            ui.separator();
-
-            // Big Start / Stop button synced with F12
-            let btn_label = if is_running {
-                "Stop Flybrain (F12)"
-            } else {
-                "Start Flybrain"
-            };
-            let btn_fill = if is_running {
-                Color32::from_rgb(185, 50, 50)
-            } else {
-                Color32::from_rgb(40, 145, 75)
-            };
-            if ui
-                .add_sized(
-                    [ui.available_width(), 38.0],
-                    egui::Button::new(
-                        egui::RichText::new(btn_label)
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Studio Header
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("flybrain-tekken")
                             .strong()
-                            .size(15.0)
-                            .color(Color32::WHITE),
-                    )
-                    .fill(btn_fill),
-                )
-                .clicked()
-            {
-                if is_running {
-                    self.stop_simulation();
-                } else {
-                    self.start_simulation();
-                }
-            }
+                            .size(18.0)
+                            .color(Color32::from_rgb(230, 237, 243)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        status_pill(
+                            ui,
+                            if is_running { "LIVE" } else { "IDLE" },
+                            if is_running {
+                                Color32::from_rgb(52, 211, 153)
+                            } else {
+                                Color32::from_rgb(139, 152, 174)
+                            },
+                        );
+                    });
+                });
+                ui.label(
+                    egui::RichText::new("DROSOPHILA CONNECTOME STUDIO · v0.4")
+                        .size(10.0)
+                        .monospace()
+                        .color(Color32::from_rgb(139, 152, 174)),
+                );
+                ui.add_space(8.0);
 
-            if is_running && !self.headless {
-                ui.add_space(4.0);
+                // Primary Action Controls
+                let btn_label = if is_running {
+                    "Stop Flybrain  [F12]"
+                } else {
+                    "Start Flybrain"
+                };
+                let btn_fill = if is_running {
+                    Color32::from_rgb(185, 45, 55)
+                } else {
+                    Color32::from_rgb(22, 148, 86)
+                };
                 if ui
                     .add_sized(
-                        [ui.available_width(), 28.0],
-                        egui::Button::new("Bind Controller: Press Start (F10)"),
-                    )
-                    .on_hover_text(
-                        "Pulses Xbox Start on the virtual controller once TEKKEN 8 is focused (or press F10 while in TEKKEN 8).",
+                        [ui.available_width(), 38.0],
+                        egui::Button::new(
+                            egui::RichText::new(btn_label)
+                                .strong()
+                                .size(14.5)
+                                .color(Color32::WHITE),
+                        )
+                        .fill(btn_fill)
+                        .corner_radius(CornerRadius::same(6)),
                     )
                     .clicked()
                 {
-                    if let Some(h) = self.engine.as_ref() {
-                        h.request_start_pulse();
+                    if is_running {
+                        self.stop_simulation();
+                    } else {
+                        self.start_simulation();
                     }
                 }
-            }
 
-            ui.add_space(4.0);
-            let status_color = if self.snapshot.last_error.is_some() {
-                Color32::from_rgb(245, 95, 95)
-            } else if self.snapshot.paused_focus {
-                Color32::from_rgb(245, 190, 75)
-            } else if is_running {
-                Color32::from_rgb(90, 230, 130)
-            } else {
-                Color32::from_gray(175)
-            };
-            ui.colored_label(status_color, &self.snapshot.status_line);
-
-            ui.separator();
-            ui.strong("Run Mode & Side");
-            ui.add_enabled_ui(!is_running, |ui| {
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.headless, true, "Headless");
-                    ui.radio_value(&mut self.headless, false, "Live (Tekken 8)");
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.label("Fighter:");
-                ui.radio_value(&mut self.side, Side::P1, "P1 (Left)");
-                ui.radio_value(&mut self.side, Side::P2, "P2 (Right)");
-            });
-            ui.add_enabled_ui(!is_running && !self.headless, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Capture:");
-                    ui.radio_value(&mut self.capture_backend, CaptureBackend::Auto, "Auto");
-                    ui.radio_value(&mut self.capture_backend, CaptureBackend::Dxgi, "DXGI");
-                    ui.radio_value(&mut self.capture_backend, CaptureBackend::Gdi, "GDI");
-                });
-                let mut require_focus = !self.no_focus_guard;
-                if ui
-                    .checkbox(&mut require_focus, "Require TEKKEN 8 focus")
-                    .changed()
-                {
-                    self.no_focus_guard = !require_focus;
+                if is_running && !self.headless {
+                    ui.add_space(5.0);
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.0],
+                            egui::Button::new(
+                                egui::RichText::new("Bind Controller: Press Start  [F10]")
+                                    .size(12.5)
+                                    .color(Color32::from_rgb(230, 237, 243)),
+                            )
+                            .fill(Color32::from_rgb(28, 37, 54))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(56, 189, 248)))
+                            .corner_radius(CornerRadius::same(5)),
+                        )
+                        .on_hover_text(
+                            "Pulses Xbox Start on the virtual controller once TEKKEN 8 is focused (or press F10 while in TEKKEN 8).",
+                        )
+                        .clicked()
+                    {
+                        if let Some(h) = self.engine.as_ref() {
+                            h.request_start_pulse();
+                        }
+                    }
                 }
-            });
 
-            ui.separator();
-            ui.strong("Connectome & Setup");
-            let has_csv = PathBuf::from(&self.neurons_path).exists()
-                && PathBuf::from(&self.synapses_path).exists();
-            let has_regions = PathBuf::from(&self.config_path).exists();
-
-            ui.add_enabled_ui(!is_running, |ui| {
-                ui.radio_value(&mut self.use_malecns, false, "Synthetic (2k neurons)");
-                ui.radio_value(&mut self.use_malecns, true, "MaleCNS v1.0 (11.4k real)");
-            });
-
-            ui.horizontal(|ui| {
-                let (badge, col) = if has_csv {
-                    ("MaleCNS CSV: Ready", Color32::from_rgb(90, 220, 125))
+                ui.add_space(5.0);
+                let status_color = if self.snapshot.last_error.is_some() {
+                    Color32::from_rgb(239, 68, 68)
+                } else if self.snapshot.paused_focus {
+                    Color32::from_rgb(245, 158, 11)
+                } else if is_running {
+                    Color32::from_rgb(52, 211, 153)
                 } else {
-                    ("MaleCNS CSV: Missing", Color32::from_rgb(240, 180, 70))
+                    Color32::from_rgb(139, 152, 174)
                 };
-                ui.colored_label(col, badge);
-                if ui.small_button("Fetch").clicked() {
-                    self.spawn_malecns_fetch();
-                }
-            });
-            if let Some(msg) = self
-                .fetch_status
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
-                ui.label(egui::RichText::new(msg).small().weak());
-            }
-
-            ui.horizontal(|ui| {
-                let (badge, col) = if has_regions {
-                    ("ROIs: Calibrated", Color32::from_rgb(90, 220, 125))
-                } else {
-                    ("ROIs: Missing", Color32::from_rgb(240, 180, 70))
-                };
-                ui.colored_label(col, badge);
-                if ui.small_button("Calibrate ROIs").clicked() {
-                    self.active_tab = ActiveTab::Calibrator;
-                }
-            });
-
-            let (focus_txt, focus_col) = if self.tekken_focused {
-                ("Window: TEKKEN 8 Focused", Color32::from_rgb(90, 220, 125))
-            } else {
-                ("Window: TEKKEN 8 Not Active", Color32::from_gray(150))
-            };
-            ui.colored_label(focus_col, focus_txt);
-
-            ui.separator();
-            ui.strong("Neural & R-STDP Controls");
-            ui.checkbox(
-                &mut self.auto_homeostasis,
-                "Auto-Homeostasis (15-25 Hz target)",
-            )
-            .on_hover_text(
-                "Automatically regulates synaptic gain so MaleCNS stays responsive without seizing.",
-            );
-            ui.add_enabled_ui(!self.auto_homeostasis, |ui| {
-                ui.add(
-                    egui::Slider::new(&mut self.synaptic_gain, 0.2..=3.0)
-                        .text("Synaptic Gain")
-                        .fixed_decimals(2),
-                );
-            });
-            if is_running && self.auto_homeostasis {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Effective Gain: {:.2}",
-                        self.snapshot.effective_synaptic_gain
-                    ))
-                    .small()
-                    .color(Color32::from_rgb(120, 210, 255)),
-                );
-            }
-            ui.checkbox(&mut self.train_rstdp, "R-STDP Plasticity (KC -> MBON)");
-            ui.add(
-                egui::Slider::new(&mut self.learning_rate, 0.005..=0.20)
-                    .text("Learning Rate")
-                    .fixed_decimals(3),
-            );
-            ui.horizontal(|ui| {
-                ui.label("Checkpoint:");
-                ui.text_edit_singleline(&mut self.checkpoint_path);
-            });
-            if is_running
-                && ui.button("Save Checkpoint Now").clicked()
-                && !self.checkpoint_path.trim().is_empty()
-            {
-                if let Some(handle) = self.engine.as_ref() {
-                    handle.request_save_checkpoint(PathBuf::from(self.checkpoint_path.trim()));
-                }
-            }
-
-            ui.separator();
-            ui.strong("Combat, Movelist & Imitation");
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Movelist: {} ({})",
-                        self.movelist.character,
-                        self.movelist.moves.len()
-                    ))
-                    .small()
-                    .color(Color32::from_rgb(130, 225, 165)),
-                );
-                if ui.small_button("Edit").clicked() {
-                    self.active_tab = ActiveTab::MovelistAndBridge;
-                }
-            });
-            if let Some(active_mv) = self.snapshot.active_cpg_motif.as_deref() {
-                ui.label(
-                    egui::RichText::new(format!("Active CPG: {active_mv}"))
+                    egui::RichText::new(&self.snapshot.status_line)
                         .small()
-                        .color(Color32::from_rgb(255, 210, 110)),
+                        .color(status_color),
                 );
-            }
-            ui.add_enabled_ui(!is_running, |ui| {
-                ui.checkbox(&mut self.enable_cpg, "Character Movelist CPGs");
-                ui.checkbox(&mut self.enable_pose_defense, "Pose / Matchup Defense");
-                ui.checkbox(&mut self.record_gameplay, "Record Gameplay (on Stop)");
-            });
-            let has_rec = PathBuf::from(self.recording_path.trim()).exists();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(has_rec && !is_running, egui::Button::new("Train Prior"))
-                    .clicked()
-                {
-                    self.spawn_imitation_training();
-                }
-                if ui
-                    .add_enabled(has_rec && !is_running, egui::Button::new("Extract CPG"))
-                    .clicked()
-                {
-                    self.spawn_cpg_extraction();
-                }
-            });
-            if let Some(msg) = self
-                .training_status
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
-                ui.label(egui::RichText::new(msg).small().weak());
-            }
+                ui.add_space(8.0);
 
-            ui.separator();
-            ui.label(
-                egui::RichText::new(format!("Graph: {}", self.snapshot.connectome_summary))
-                    .small()
-                    .weak(),
-            );
-            ui.label(
-                egui::RichText::new(format!("Capture: {}", self.snapshot.backend_name))
-                    .small()
-                    .weak(),
-            );
-            ui.label(
-                egui::RichText::new(format!("Plastic: {}", self.snapshot.plasticity_label))
-                    .small()
-                    .weak(),
-            );
-        });
+                // Section 1: Run & Controller
+                section_card(ui, "RUN & CONTROLLER", |ui| {
+                    ui.add_enabled_ui(!is_running, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.headless, true, "Headless");
+                            ui.radio_value(&mut self.headless, false, "Live (Tekken 8)");
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Side:").small().weak());
+                        ui.radio_value(&mut self.side, Side::P1, "P1 (Left)");
+                        ui.radio_value(&mut self.side, Side::P2, "P2 (Right)");
+                    });
+                    ui.add_enabled_ui(!is_running && !self.headless, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Cap:").small().weak());
+                            ui.radio_value(&mut self.capture_backend, CaptureBackend::Auto, "Auto");
+                            ui.radio_value(&mut self.capture_backend, CaptureBackend::Dxgi, "DXGI");
+                            ui.radio_value(&mut self.capture_backend, CaptureBackend::Gdi, "GDI");
+                        });
+                        let mut require_focus = !self.no_focus_guard;
+                        if ui
+                            .checkbox(&mut require_focus, "Require TEKKEN 8 focus")
+                            .changed()
+                        {
+                            self.no_focus_guard = !require_focus;
+                        }
+                    });
+                });
+
+                ui.add_space(6.0);
+
+                // Section 2: Connectome & Setup
+                let has_csv = PathBuf::from(&self.neurons_path).exists()
+                    && PathBuf::from(&self.synapses_path).exists();
+                let has_regions = PathBuf::from(&self.config_path).exists();
+                section_card(ui, "CONNECTOME & SETUP", |ui| {
+                    ui.add_enabled_ui(!is_running, |ui| {
+                        ui.radio_value(&mut self.use_malecns, false, "Synthetic (2k neurons)");
+                        ui.radio_value(&mut self.use_malecns, true, "MaleCNS v1.0 (11.4k real)");
+                    });
+                    ui.add_space(3.0);
+
+                    ui.horizontal(|ui| {
+                        status_pill(
+                            ui,
+                            if has_csv { "CSV Ready" } else { "CSV Missing" },
+                            if has_csv {
+                                Color32::from_rgb(52, 211, 153)
+                            } else {
+                                Color32::from_rgb(245, 158, 11)
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Fetch").clicked() {
+                                self.spawn_malecns_fetch();
+                            }
+                        });
+                    });
+                    if let Some(msg) = self
+                        .fetch_status
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
+                    {
+                        ui.label(egui::RichText::new(msg).small().weak());
+                    }
+
+                    ui.horizontal(|ui| {
+                        status_pill(
+                            ui,
+                            if has_regions {
+                                "ROIs Calibrated"
+                            } else {
+                                "ROIs Missing"
+                            },
+                            if has_regions {
+                                Color32::from_rgb(52, 211, 153)
+                            } else {
+                                Color32::from_rgb(245, 158, 11)
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Calibrate").clicked() {
+                                self.active_tab = ActiveTab::Calibrator;
+                            }
+                        });
+                    });
+
+                    status_pill(
+                        ui,
+                        if self.tekken_focused {
+                            "TEKKEN 8 Focused"
+                        } else {
+                            "TEKKEN 8 Not Active"
+                        },
+                        if self.tekken_focused {
+                            Color32::from_rgb(52, 211, 153)
+                        } else {
+                            Color32::from_rgb(139, 152, 174)
+                        },
+                    );
+                });
+
+                ui.add_space(6.0);
+
+                // Section 3: Neural & R-STDP
+                section_card(ui, "NEURAL & R-STDP", |ui| {
+                    ui.checkbox(
+                        &mut self.auto_homeostasis,
+                        "Auto-Homeostasis (15-25 Hz)",
+                    )
+                    .on_hover_text(
+                        "Automatically regulates synaptic gain so MaleCNS stays responsive without seizing.",
+                    );
+                    ui.add_enabled_ui(!self.auto_homeostasis, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.synaptic_gain, 0.2..=3.0)
+                                .text("Gain")
+                                .fixed_decimals(2),
+                        );
+                    });
+                    if is_running && self.auto_homeostasis {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Effective Gain: {:.2}x",
+                                self.snapshot.effective_synaptic_gain
+                            ))
+                            .small()
+                            .monospace()
+                            .color(Color32::from_rgb(56, 189, 248)),
+                        );
+                    }
+                    ui.checkbox(&mut self.train_rstdp, "R-STDP Plasticity (KC -> MBON)");
+                    ui.add(
+                        egui::Slider::new(&mut self.learning_rate, 0.005..=0.20)
+                            .text("Learn Rate")
+                            .fixed_decimals(3),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Ckpt:").small().weak());
+                        ui.text_edit_singleline(&mut self.checkpoint_path);
+                    });
+                    if is_running
+                        && ui.small_button("Save Checkpoint Now").clicked()
+                        && !self.checkpoint_path.trim().is_empty()
+                    {
+                        if let Some(handle) = self.engine.as_ref() {
+                            handle.request_save_checkpoint(PathBuf::from(
+                                self.checkpoint_path.trim(),
+                            ));
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // Section 4: Movelist, Combat & Imitation
+                section_card(ui, "MOVELIST & TRAINING", |ui| {
+                    ui.horizontal(|ui| {
+                        status_pill(
+                            ui,
+                            &format!(
+                                "{} ({})",
+                                self.movelist.character,
+                                self.movelist.moves.len()
+                            ),
+                            Color32::from_rgb(52, 211, 153),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Edit").clicked() {
+                                self.active_tab = ActiveTab::MovelistAndBridge;
+                            }
+                        });
+                    });
+                    if let Some(active_mv) = self.snapshot.active_cpg_motif.as_deref() {
+                        ui.label(
+                            egui::RichText::new(format!("Active: {active_mv}"))
+                                .small()
+                                .monospace()
+                                .color(Color32::from_rgb(251, 191, 36)),
+                        );
+                    }
+                    ui.add_enabled_ui(!is_running, |ui| {
+                        ui.checkbox(&mut self.enable_cpg, "Character Movelist CPGs");
+                        ui.checkbox(&mut self.enable_pose_defense, "Pose / Matchup Defense");
+                        ui.checkbox(&mut self.record_gameplay, "Record Gameplay (on Stop)");
+                    });
+                    let has_rec = PathBuf::from(self.recording_path.trim()).exists();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(has_rec && !is_running, egui::Button::new("Train Prior"))
+                            .clicked()
+                        {
+                            self.spawn_imitation_training();
+                        }
+                        if ui
+                            .add_enabled(has_rec && !is_running, egui::Button::new("Extract CPG"))
+                            .clicked()
+                        {
+                            self.spawn_cpg_extraction();
+                        }
+                    });
+                    if let Some(msg) = self
+                        .training_status
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone()
+                    {
+                        ui.label(egui::RichText::new(msg).small().weak());
+                    }
+                });
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} · {} · Rinl",
+                        self.snapshot.connectome_summary, self.snapshot.backend_name
+                    ))
+                    .size(10.0)
+                    .monospace()
+                    .color(Color32::from_rgb(100, 114, 138)),
+                );
+            });
     }
 
     fn draw_dashboard(&self, ui: &mut egui::Ui) {
         let s = &self.snapshot;
 
-        // Top KPI strip
-        ui.horizontal_wrapped(|ui| {
+        // Full-width balanced 6-column KPI Strip
+        ui.columns(6, |cols| {
             let rate_col = if (5.0..=40.0).contains(&s.inst_rate_hz) {
-                Color32::from_rgb(90, 230, 130)
-            } else if s.inst_rate_hz > 60.0 {
-                Color32::from_rgb(245, 95, 95)
+                Color32::from_rgb(52, 211, 153)
+            } else if s.inst_rate_hz > 50.0 {
+                Color32::from_rgb(239, 68, 68)
             } else {
-                Color32::from_rgb(245, 195, 85)
+                Color32::from_rgb(245, 158, 11)
             };
             kpi_card(
-                ui,
-                "Firing Rate",
+                &mut cols[0],
+                "FIRING RATE",
                 &format!("{:.1} Hz", s.inst_rate_hz),
-                &format!("mean {:.1} Hz", s.mean_rate_hz),
+                &format!("mean {:.1} Hz · target 15-25", s.mean_rate_hz),
                 rate_col,
             );
+
             let lat_col = if s.latency_ms <= FRAME_DT * 1000.0 * 0.5 {
-                Color32::from_rgb(90, 230, 130)
+                Color32::from_rgb(52, 211, 153)
             } else {
-                Color32::from_rgb(245, 195, 85)
+                Color32::from_rgb(245, 158, 11)
             };
             kpi_card(
-                ui,
-                "Frame Latency",
+                &mut cols[1],
+                "FRAME LATENCY",
                 &format!("{:.2} ms", s.latency_ms),
                 &format!("max {:.2} / 16.7 ms", s.latency_max_ms),
                 lat_col,
             );
+
             kpi_card(
-                ui,
-                "Looming Threat",
-                &format!("{:.0}%", s.visual.looming_peak * 100.0),
-                &format!(
-                    "L:{:.0}% C:{:.0}% R:{:.0}%",
-                    s.visual.looming_left * 100.0,
-                    s.visual.looming_center * 100.0,
-                    s.visual.looming_right * 100.0
-                ),
-                Color32::from_rgb(255, 120, 80),
-            );
-            kpi_card(
-                ui,
-                "HP / Damage",
+                &mut cols[2],
+                "HP / DAMAGE",
                 &format!("{:.0}% vs {:.0}%", s.self_hp * 100.0, s.opp_hp * 100.0),
                 &format!(
-                    "+{:.0}% dealt / -{:.0}% taken",
+                    "+{:.0}% dealt · -{:.0}% taken",
                     s.damage_dealt * 100.0,
                     s.damage_taken * 100.0
                 ),
-                Color32::from_rgb(120, 200, 255),
+                Color32::from_rgb(56, 189, 248),
             );
+
+            let move_val = s
+                .active_cpg_motif
+                .as_deref()
+                .map(|m| m.split('[').next().unwrap_or(m).trim().to_string())
+                .unwrap_or_else(|| "Raw DN".to_string());
             kpi_card(
-                ui,
-                "R-STDP Plasticity",
-                &format!("{} updates", s.plasticity.total_reward_updates),
+                &mut cols[3],
+                "ACTIVE MOVE",
+                &move_val,
                 &format!(
-                    "R={:+.1} | |dw|={:.4}",
+                    "Loom {:.0}% · {}",
+                    s.visual.looming_peak * 100.0,
+                    self.movelist.character
+                ),
+                Color32::from_rgb(251, 191, 36),
+            );
+
+            kpi_card(
+                &mut cols[4],
+                "R-STDP PLASTICITY",
+                &format!("{} upd", s.plasticity.total_reward_updates),
+                &format!(
+                    "R={:+.1} · |dw|={:.4}",
                     s.plasticity.cumulative_reward, s.plasticity.mean_abs_delta
                 ),
-                Color32::from_rgb(200, 145, 255),
+                Color32::from_rgb(192, 132, 252),
+            );
+
+            let source_sub = if s.bridge_connected {
+                format!("UDP Bridge ({} pkt)", s.bridge_packets)
+            } else if self.auto_homeostasis {
+                format!("Auto-Gain · {}", s.backend_name)
+            } else {
+                format!("Manual · {}", s.backend_name)
+            };
+            kpi_card(
+                &mut cols[5],
+                "SYNAPTIC GAIN",
+                &format!("{:.2}x", s.effective_synaptic_gain),
+                &source_sub,
+                Color32::from_rgb(52, 211, 153),
             );
         });
 
@@ -1075,7 +1164,8 @@ impl eframe::App for FlybrainApp {
         }
 
         egui::Panel::left("flybrain_sidebar")
-            .default_size(295.0)
+            .default_size(312.0)
+            .min_size(285.0)
             .resizable(true)
             .show(ui, |ui| {
                 self.draw_sidebar(ui);
@@ -1098,6 +1188,27 @@ impl eframe::App for FlybrainApp {
                     ActiveTab::MovelistAndBridge,
                     "Movelist & Offline Bridge",
                 );
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    status_pill(
+                        ui,
+                        if self.tekken_focused {
+                            "TEKKEN 8 Focused"
+                        } else {
+                            "TEKKEN 8 Idle"
+                        },
+                        if self.tekken_focused {
+                            Color32::from_rgb(52, 211, 153)
+                        } else {
+                            Color32::from_rgb(139, 152, 174)
+                        },
+                    );
+                    status_pill(
+                        ui,
+                        &format!("{} · {}", self.movelist.character, self.side.label()),
+                        Color32::from_rgb(56, 189, 248),
+                    );
+                });
             });
             ui.separator();
 
@@ -1318,14 +1429,77 @@ impl FlybrainApp {
     }
 }
 
-fn kpi_card(ui: &mut egui::Ui, title: &str, value: &str, subtitle: &str, accent: Color32) {
-    egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(10, 6))
+fn section_card(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(18, 23, 33))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(37, 48, 68)))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_min_width(135.0);
-            ui.label(egui::RichText::new(title).small().weak());
-            ui.label(egui::RichText::new(value).strong().size(17.0).color(accent));
-            ui.label(egui::RichText::new(subtitle).small().weak());
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(title)
+                    .size(10.0)
+                    .strong()
+                    .monospace()
+                    .color(Color32::from_rgb(139, 152, 174)),
+            );
+            ui.add_space(4.0);
+            add_contents(ui);
+        });
+}
+
+fn status_pill(ui: &mut egui::Ui, label: &str, accent: Color32) {
+    let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 24);
+    let border = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 90);
+    egui::Frame::new()
+        .fill(bg)
+        .stroke(Stroke::new(1.0, border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, accent);
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(10.5)
+                        .monospace()
+                        .color(accent),
+                );
+            });
+        });
+}
+
+fn kpi_card(ui: &mut egui::Ui, title: &str, value: &str, subtitle: &str, accent: Color32) {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(18, 23, 33))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(37, 48, 68)))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(title)
+                    .size(10.0)
+                    .strong()
+                    .monospace()
+                    .color(Color32::from_rgb(139, 152, 174)),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(value)
+                    .strong()
+                    .monospace()
+                    .size(16.5)
+                    .color(accent),
+            );
+            ui.label(
+                egui::RichText::new(subtitle)
+                    .size(10.5)
+                    .color(Color32::from_rgb(139, 152, 174)),
+            );
         });
 }
 
@@ -1395,48 +1569,53 @@ fn draw_fly_vision_heatmap(ui: &mut egui::Ui, s: &TelemetrySnapshot) {
 fn draw_gamepad_and_motors(ui: &mut egui::Ui, s: &TelemetrySnapshot) {
     ui.horizontal(|ui| {
         // Virtual Xbox 360 gamepad widget
-        let pad_size = Vec2::new(150.0, 148.0);
+        let pad_size = Vec2::new(144.0, 148.0);
         let (rect, _) = ui.allocate_exact_size(pad_size, Sense::hover());
         draw_virtual_gamepad(ui.painter_at(rect), rect, s.motor_state);
 
-        // 8 descending neuron motor activity bars
+        ui.add_space(6.0);
+
+        // 8 descending neuron motor activity bars (responsive width — never clips DN labels)
         ui.vertical(|ui| {
             let names = ["Fwd", "Back", "Up", "Down", "1(X)", "2(Y)", "3(A)", "4(B)"];
+            let avail = ui.available_width();
+            let bar_w = (avail - 148.0).clamp(64.0, 320.0);
             for i in 0..8 {
                 let val = s.motor_activity[i].clamp(0.0, 1.0) as f32;
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{:<4}", names[i]))
-                            .small()
-                            .monospace(),
+                    ui.add_sized(
+                        [36.0, 14.0],
+                        egui::Label::new(
+                            egui::RichText::new(names[i])
+                                .size(11.0)
+                                .monospace()
+                                .color(Color32::from_rgb(203, 213, 225)),
+                        ),
                     );
-                    let (bar, _) = ui.allocate_exact_size(
-                        Vec2::new((ui.available_width() - 62.0).max(50.0), 11.0),
-                        Sense::hover(),
-                    );
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(bar_w, 11.0), Sense::hover());
                     let p = ui.painter_at(bar);
-                    p.rect_filled(bar, CornerRadius::same(2), Color32::from_gray(32));
+                    p.rect_filled(bar, CornerRadius::same(2), Color32::from_rgb(26, 33, 46));
                     let col = if val >= 0.4 {
-                        Color32::from_rgb(80, 230, 130)
+                        Color32::from_rgb(52, 211, 153)
                     } else {
-                        Color32::from_rgb(75, 135, 195)
+                        Color32::from_rgb(56, 139, 209)
                     };
                     p.rect_filled(
                         Rect::from_min_size(bar.min, Vec2::new(bar.width() * val, bar.height())),
                         CornerRadius::same(2),
                         col,
                     );
-                    // Threshold line at 0.40
+                    // Threshold marker at 0.40
                     let tx = bar.left() + bar.width() * 0.4;
                     p.line_segment(
                         [Pos2::new(tx, bar.top()), Pos2::new(tx, bar.bottom())],
-                        Stroke::new(1.0, Color32::from_rgb(245, 195, 75)),
+                        Stroke::new(1.2, Color32::from_rgb(251, 191, 36)),
                     );
                     ui.label(
                         egui::RichText::new(&s.motor_labels[i])
-                            .small()
-                            .weak()
-                            .monospace(),
+                            .size(10.5)
+                            .monospace()
+                            .color(Color32::from_rgb(139, 152, 174)),
                     );
                 });
             }
@@ -1540,10 +1719,36 @@ fn draw_spike_raster(ui: &mut egui::Ui, s: &TelemetrySnapshot) {
 }
 
 fn draw_trace_plot(ui: &mut egui::Ui, s: &TelemetrySnapshot) {
-    let desired = Vec2::new(ui.available_width().max(320.0), 100.0);
+    let desired = Vec2::new(ui.available_width().max(320.0), 108.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(12, 14, 20));
+    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(11, 14, 20));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, Color32::from_rgb(32, 42, 60)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Subtle horizontal reference gridlines (25%, 50%, 75%) + Y-axis labels
+    let grid_col = Color32::from_rgb(28, 36, 52);
+    for &(frac, label) in &[(0.25, "25%"), (0.50, "50%"), (0.75, "75%")] {
+        let y = rect.bottom() - frac * (rect.height() - 6.0) - 3.0;
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + 1.0, y),
+                Pos2::new(rect.right() - 1.0, y),
+            ],
+            Stroke::new(1.0, grid_col),
+        );
+        painter.text(
+            Pos2::new(rect.left() + 4.0, y - 2.0),
+            egui::Align2::LEFT_BOTTOM,
+            label,
+            egui::FontId::monospace(9.5),
+            Color32::from_rgb(90, 104, 128),
+        );
+    }
 
     let draw_series = |vals: &std::collections::VecDeque<f32>, scale: f32, color: Color32| {
         if vals.len() < 2 {
@@ -1564,17 +1769,72 @@ fn draw_trace_plot(ui: &mut egui::Ui, s: &TelemetrySnapshot) {
         painter.add(egui::Shape::line(pts, Stroke::new(1.8, color)));
     };
 
-    draw_series(&s.self_hp_trace, 1.0, Color32::from_rgb(80, 230, 130));
-    draw_series(&s.opp_hp_trace, 1.0, Color32::from_rgb(245, 95, 95));
-    draw_series(&s.looming_trace, 1.0, Color32::from_rgb(255, 165, 65));
-    draw_series(&s.rate_trace, 50.0, Color32::from_rgb(90, 175, 255));
+    draw_series(&s.self_hp_trace, 1.0, Color32::from_rgb(52, 211, 153));
+    draw_series(&s.opp_hp_trace, 1.0, Color32::from_rgb(239, 68, 68));
+    draw_series(&s.looming_trace, 1.0, Color32::from_rgb(245, 158, 11));
+    draw_series(&s.rate_trace, 50.0, Color32::from_rgb(56, 189, 248));
 
-    ui.horizontal(|ui| {
-        ui.colored_label(Color32::from_rgb(80, 230, 130), "■ Self HP");
-        ui.colored_label(Color32::from_rgb(245, 95, 95), "■ Opponent HP");
-        ui.colored_label(Color32::from_rgb(255, 165, 65), "■ Looming Threat");
-        ui.colored_label(Color32::from_rgb(90, 175, 255), "■ Firing Rate (0-50 Hz)");
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        status_pill(
+            ui,
+            &format!("Self HP {:.0}%", s.self_hp * 100.0),
+            Color32::from_rgb(52, 211, 153),
+        );
+        status_pill(
+            ui,
+            &format!("Opp HP {:.0}%", s.opp_hp * 100.0),
+            Color32::from_rgb(239, 68, 68),
+        );
+        status_pill(
+            ui,
+            &format!("Looming {:.0}%", s.visual.looming_peak * 100.0),
+            Color32::from_rgb(245, 158, 11),
+        );
+        status_pill(
+            ui,
+            &format!("Rate {:.1} Hz", s.inst_rate_hz),
+            Color32::from_rgb(56, 189, 248),
+        );
     });
+}
+
+fn configure_studio_style(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = Color32::from_rgb(11, 14, 20);
+    visuals.panel_fill = Color32::from_rgb(13, 17, 24);
+    visuals.faint_bg_color = Color32::from_rgb(18, 23, 33);
+    visuals.extreme_bg_color = Color32::from_rgb(9, 12, 18);
+    visuals.override_text_color = Some(Color32::from_rgb(230, 237, 243));
+
+    visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(18, 23, 33);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(37, 48, 68));
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(203, 213, 225));
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(5);
+
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(24, 31, 45);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(44, 58, 82));
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(220, 228, 238));
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
+
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(33, 44, 64);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(56, 189, 248));
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
+
+    visuals.widgets.active.bg_fill = Color32::from_rgb(40, 56, 84);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(56, 189, 248));
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+
+    visuals.selection.bg_fill = Color32::from_rgb(24, 78, 128);
+    visuals.selection.stroke = Stroke::new(1.0, Color32::from_rgb(56, 189, 248));
+
+    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
+    style.visuals = visuals;
+    style.spacing.item_spacing = Vec2::new(8.0, 5.0);
+    style.spacing.button_padding = Vec2::new(10.0, 4.0);
+    ctx.set_style_of(egui::Theme::Dark, style);
+    ctx.set_theme(egui::Theme::Dark);
 }
 
 /// Launch the native `egui`/`eframe` desktop launcher and 60 FPS neural telemetry UI.
@@ -1582,8 +1842,8 @@ pub fn run_desktop_ui(initial_config: EngineConfig) -> Result<(), Box<dyn Error>
     enable_dpi_awareness();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1240.0, 820.0])
-            .with_min_inner_size([920.0, 640.0])
+            .with_inner_size([1320.0, 840.0])
+            .with_min_inner_size([960.0, 660.0])
             .with_title("flybrain-tekken — Drosophila Connectome Studio"),
         ..Default::default()
     };
@@ -1591,7 +1851,10 @@ pub fn run_desktop_ui(initial_config: EngineConfig) -> Result<(), Box<dyn Error>
     eframe::run_native(
         "flybrain-tekken",
         options,
-        Box::new(move |_cc| Ok(Box::new(FlybrainApp::new(initial_config)))),
+        Box::new(move |cc| {
+            configure_studio_style(&cc.egui_ctx);
+            Ok(Box::new(FlybrainApp::new(initial_config)))
+        }),
     )
     .map_err(|e| -> Box<dyn Error> { format!("eframe desktop UI failed: {e}").into() })
 }
