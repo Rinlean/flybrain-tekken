@@ -95,13 +95,25 @@ struct Args {
     #[arg(long)]
     train: bool,
 
-    /// R-STDP learning rate (used with --train)
+    /// R-STDP slow learning rate (used with --train)
     #[arg(long, default_value_t = 0.05)]
     learning_rate: f64,
+
+    /// R-STDP fast match-local learning rate for within-set adaptation (used with --train)
+    #[arg(long, default_value_t = 0.15)]
+    fast_lr: f64,
+
+    /// Soft homeostatic pull rate toward imitation prior w_prior (1/s; 0 disables)
+    #[arg(long, default_value_t = 0.02)]
+    homeostatic_lambda: f64,
 
     /// Path to load/save persistent R-STDP plasticity weights checkpoint
     #[arg(long)]
     checkpoint: Option<PathBuf>,
+
+    /// Optional imitation prior checkpoint path (sets w_prior for homeostatic pull during --train)
+    #[arg(long)]
+    prior: Option<PathBuf>,
 
     /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI
     #[arg(long)]
@@ -124,6 +136,16 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         return Err(format!(
             "--learning-rate must be finite and >= 0.0, got {}",
             args.learning_rate
+        )
+        .into());
+    }
+    if !args.fast_lr.is_finite() || args.fast_lr < 0.0 {
+        return Err(format!("--fast-lr must be finite and >= 0.0, got {}", args.fast_lr).into());
+    }
+    if !args.homeostatic_lambda.is_finite() || args.homeostatic_lambda < 0.0 {
+        return Err(format!(
+            "--homeostatic-lambda must be finite and >= 0.0, got {}",
+            args.homeostatic_lambda
         )
         .into());
     }
@@ -203,9 +225,13 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             synaptic_gain: args.synaptic_gain,
             train_rstdp: args.train,
             learning_rate: args.learning_rate,
+            fast_learning_rate: args.fast_lr,
+            homeostatic_lambda: args.homeostatic_lambda,
             checkpoint_path: args.checkpoint,
+            prior_checkpoint_path: args.prior,
             max_steps: None,
             pace_headless: true,
+            ..EngineConfig::default()
         };
         return flybrain_tekken::ui::run_desktop_ui(ui_cfg);
     }
@@ -244,9 +270,13 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         synaptic_gain: args.synaptic_gain,
         train_rstdp: args.train,
         learning_rate: args.learning_rate,
+        fast_learning_rate: args.fast_lr,
+        homeostatic_lambda: args.homeostatic_lambda,
         checkpoint_path: args.checkpoint,
+        prior_checkpoint_path: args.prior,
         max_steps,
         pace_headless: false,
+        ..EngineConfig::default()
     };
 
     let live_controls = Arc::new(Mutex::new(LiveControlUpdates {
@@ -279,10 +309,12 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         );
         if args.train {
             println!(
-                "R-STDP stats: updates={} | cumulative_reward={:+.2} | mean_|dw|={:.5}",
+                "R-STDP stats: updates={} | cumulative_reward={:+.2} | mean_|dw|={:.5} | mean_|dw_fast|={:.5} | stagnant_frames={}",
                 snap.plasticity.total_reward_updates,
                 snap.plasticity.cumulative_reward,
-                snap.plasticity.mean_abs_delta
+                snap.plasticity.mean_abs_delta,
+                snap.plasticity.mean_abs_fast_offset,
+                snap.plasticity.stagnation_frames
             );
         }
     }

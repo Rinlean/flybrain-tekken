@@ -16,7 +16,9 @@ use crate::connectome::{
 use crate::control::{
     is_kill_switch_pressed, is_tekken_focused, MotorState, TekkenController, VK_F12,
 };
-use crate::plasticity::{PlasticityConfig, PlasticityEngine, PlasticityStats};
+use crate::plasticity::{
+    DopamineConfig, DopamineShaper, PlasticityConfig, PlasticityEngine, PlasticityStats,
+};
 use crate::sim::{LIFNetwork, LIFParams};
 use crate::vision::{
     health_fraction, Anchor, FlyVisionEncoder, Frame, HealthTracker, VisualFeatures,
@@ -67,7 +69,11 @@ pub struct EngineConfig {
     pub synaptic_gain: f64,
     pub train_rstdp: bool,
     pub learning_rate: f64,
+    pub fast_learning_rate: f64,
+    pub homeostatic_lambda: f64,
     pub checkpoint_path: Option<PathBuf>,
+    pub prior_checkpoint_path: Option<PathBuf>,
+    pub round_timeout_secs: Option<f64>,
     pub max_steps: Option<usize>,
     /// Pace headless loops to real-time 60 Hz (true for live GUI preview, false for CLI benchmarks).
     pub pace_headless: bool,
@@ -85,7 +91,11 @@ impl Default for EngineConfig {
             synaptic_gain: 1.0,
             train_rstdp: false,
             learning_rate: 0.05,
+            fast_learning_rate: 0.15,
+            homeostatic_lambda: 0.02,
             checkpoint_path: None,
+            prior_checkpoint_path: None,
+            round_timeout_secs: None,
             max_steps: None,
             pace_headless: true,
         }
@@ -450,9 +460,12 @@ pub fn run_engine_loop(
         &conn,
         PlasticityConfig {
             learning_rate: config.learning_rate.max(0.0),
+            fast_learning_rate: config.fast_learning_rate.max(0.0),
+            homeostatic_lambda: config.homeostatic_lambda.max(0.0),
             ..PlasticityConfig::default()
         },
     );
+    let mut dopamine = DopamineShaper::new(DopamineConfig::default());
 
     let lif_params = LIFParams {
         synaptic_gain: config.synaptic_gain,
@@ -466,6 +479,11 @@ pub fn run_engine_loop(
 
     let mut net = LIFNetwork::new(conn.weights, sensory_idx, motor_idx, lif_params);
 
+    if let Some(prior_path) = config.prior_checkpoint_path.as_ref() {
+        if prior_path.exists() {
+            let _ = plasticity.load_prior_checkpoint(net.weights_mut(), prior_path)?;
+        }
+    }
     if let Some(ckpt_path) = config.checkpoint_path.as_ref() {
         if ckpt_path.exists() {
             let _ = plasticity.load_checkpoint(net.weights_mut(), ckpt_path)?;
@@ -525,6 +543,7 @@ pub fn run_engine_loop(
     let mut was_focused = true;
     let mut stopped_by_f12 = false;
     let mut sensory_values = vec![0.0f64; n_sensory];
+    let mut round_elapsed_secs = 0.0f64;
 
     while !stop_flag.load(Ordering::SeqCst) && config.max_steps.is_none_or(|limit| step_idx < limit)
     {
@@ -597,18 +616,16 @@ pub fn run_engine_loop(
         );
 
         let mut ext_input = net.inject_sensory(&sensory_values);
-        let mut reward_signal = 0.0f64;
-        if p_delta < -0.02 {
-            reward_signal -= 1.5;
-            if !reward_idx.is_empty() {
-                net.reward_pulse(&reward_idx, -1.5, &mut ext_input);
-            }
+        round_elapsed_secs += FRAME_DT;
+        let round_timed_out = config
+            .round_timeout_secs
+            .is_some_and(|limit| limit > 0.0 && round_elapsed_secs >= limit);
+        if round_timed_out || p_delta > 0.25 || o_delta > 0.25 {
+            round_elapsed_secs = 0.0;
         }
-        if o_delta < -0.02 {
-            reward_signal += 1.5;
-            if !reward_idx.is_empty() {
-                net.reward_pulse(&reward_idx, 1.5, &mut ext_input);
-            }
+        let reward_signal = dopamine.step(p_delta, o_delta, FRAME_DT, round_timed_out);
+        if reward_signal.abs() >= 0.01 && !reward_idx.is_empty() {
+            net.reward_pulse(&reward_idx, reward_signal.clamp(-2.0, 2.0), &mut ext_input);
         }
 
         net.step(FRAME_DT, Some(&ext_input));
@@ -679,7 +696,10 @@ pub fn run_engine_loop(
             let looming_val = visual.looming_peak as f32;
             snap.visual = visual;
             snap.peak_looming = peak_looming_seen;
-            snap.plasticity = plasticity.stats();
+            let mut p_stats = plasticity.stats();
+            p_stats.stagnation_active = dopamine.stagnation_active();
+            p_stats.stagnation_frames = dopamine.stagnation_frames();
+            snap.plasticity = p_stats;
             snap.learning_enabled = cur_learning;
             snap.status_line = if config.headless {
                 format!("Running Headless ({})", cur_side.label())

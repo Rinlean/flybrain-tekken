@@ -240,6 +240,7 @@ impl FlybrainApp {
             checkpoint_path,
             max_steps: None,
             pace_headless: true,
+            ..EngineConfig::default()
         }
     }
 
