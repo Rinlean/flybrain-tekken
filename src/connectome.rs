@@ -5,7 +5,119 @@ use std::path::Path;
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 
+use crate::vision::{VisualFeatures, OPTIC_GRID_H, OPTIC_GRID_W};
+
 pub const DROSOPHILA_INHIBITORY_NT: &[&str] = &["GABA", "GLUT", "GLUTAMATE", "GLU"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensoryModality {
+    /// Looming / collision detectors (`LC4`, `LC6`, `LC16`, `LPLC2`).
+    Looming,
+    /// Visual object / directional motion detectors (`LC10*`, `LPLC1`, `LPLC4`, other `LC*`).
+    Motion,
+    /// Baseline arousal / HP-pressure channels (used in synthetic connectomes).
+    Tonic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisualHemifield {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensoryChannel {
+    pub neuron_idx: usize,
+    pub modality: SensoryModality,
+    pub hemifield: VisualHemifield,
+    /// Retinotopic grid column in `0..OPTIC_GRID_W` (egocentric visual space).
+    pub grid_col: usize,
+    /// Retinotopic grid row in `0..OPTIC_GRID_H`.
+    pub grid_row: usize,
+}
+
+fn is_looming_lc_type(ntype: &str) -> bool {
+    ntype.starts_with("LC4")
+        || ntype.starts_with("LC6")
+        || ntype.starts_with("LC16")
+        || ntype.starts_with("LPLC2")
+}
+
+/// Map `VisualFeatures` + HP state onto per-sensory-neuron input currents aligned with
+/// `pools.sensory_channels`. When `facing_right` is false (P2 side), the visual field is
+/// mirrored horizontally so `Left`/`Right` LC* neurons remain egocentrically consistent.
+pub fn encode_sensory_currents(
+    channels: &[SensoryChannel],
+    visual: &VisualFeatures,
+    self_hp: f64,
+    opp_hp: f64,
+    facing_right: bool,
+    out: &mut [f64],
+) {
+    let n = channels.len().min(out.len());
+    let (ego_m_left, ego_m_right, ego_l_left, ego_l_right) = if facing_right {
+        (
+            visual.motion_left,
+            visual.motion_right,
+            visual.looming_left,
+            visual.looming_right,
+        )
+    } else {
+        (
+            visual.motion_right,
+            visual.motion_left,
+            visual.looming_right,
+            visual.looming_left,
+        )
+    };
+
+    // With default LIFParams (tau_mem=0.02, input_gain=100), rheobase is drive = 0.50.
+    // Keep looming detectors subthreshold at rest so they fire selectively on expansion,
+    // while motion & tonic channels maintain gentle baseline activity (~5-20 Hz).
+    let hp_pressure = (1.0 - self_hp.clamp(0.0, 1.0)) * 0.5 + opp_hp.clamp(0.0, 1.0) * 0.5;
+    let motion_base = 0.38 + 0.28 * hp_pressure;
+    let looming_base = 0.18 + 0.14 * hp_pressure;
+
+    for i in 0..n {
+        let ch = channels[i];
+        let screen_col = if facing_right {
+            ch.grid_col
+        } else {
+            OPTIC_GRID_W - 1 - ch.grid_col
+        };
+        let cell_idx = ch.grid_row * OPTIC_GRID_W + screen_col;
+
+        let drive = match ch.modality {
+            SensoryModality::Looming => {
+                let hemi = match ch.hemifield {
+                    VisualHemifield::Left => ego_l_left,
+                    VisualHemifield::Center => visual.looming_center,
+                    VisualHemifield::Right => ego_l_right,
+                };
+                let local = visual.looming_grid[cell_idx] as f64;
+                let motion_hint = visual.motion_grid[cell_idx] as f64 * 0.2;
+                looming_base + (0.65 * hemi + 0.35 * local + motion_hint) * 2.4
+            }
+            SensoryModality::Motion => {
+                let hemi = match ch.hemifield {
+                    VisualHemifield::Left => ego_m_left,
+                    VisualHemifield::Center => visual.motion_center,
+                    VisualHemifield::Right => ego_m_right,
+                };
+                let local = visual.motion_grid[cell_idx] as f64;
+                motion_base + (0.60 * hemi + 0.40 * local) * 1.8
+            }
+            SensoryModality::Tonic => {
+                let overall_motion =
+                    (visual.motion_left + visual.motion_center + visual.motion_right) / 3.0;
+                0.75 + hp_pressure * 0.8 + overall_motion * 0.8 + visual.looming_peak * 0.8
+            }
+        };
+
+        out[i] = drive.clamp(0.0, 3.0);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NormalizeMode {
@@ -115,6 +227,7 @@ impl CsrMatrix {
 #[derive(Debug, Clone)]
 pub struct NeuronPools {
     pub sensory: Vec<usize>,
+    pub sensory_channels: Vec<SensoryChannel>,
     pub motor: Vec<usize>,
     pub reward: Vec<usize>,
     pub motor_labels: Vec<String>,
@@ -180,6 +293,67 @@ impl Connectome {
             .collect()
     }
 
+    fn build_sensory_channels(&self, sensory: &[usize], synthetic: bool) -> Vec<SensoryChannel> {
+        let mut counters = [0usize; 6];
+        let half_w = OPTIC_GRID_W / 2;
+        let center_start = OPTIC_GRID_W / 4;
+
+        sensory
+            .iter()
+            .enumerate()
+            .map(|(i, &idx)| {
+                let (modality, hemifield) = if synthetic {
+                    match i % 5 {
+                        0 => (SensoryModality::Looming, VisualHemifield::Left),
+                        1 => (SensoryModality::Looming, VisualHemifield::Right),
+                        2 => (SensoryModality::Motion, VisualHemifield::Left),
+                        3 => (SensoryModality::Motion, VisualHemifield::Right),
+                        _ => (SensoryModality::Tonic, VisualHemifield::Center),
+                    }
+                } else {
+                    let modality = if is_looming_lc_type(&self.types[idx]) {
+                        SensoryModality::Looming
+                    } else {
+                        SensoryModality::Motion
+                    };
+                    let hemifield = match self.sides.get(idx).map(String::as_str).unwrap_or("") {
+                        s if s.eq_ignore_ascii_case("L") => VisualHemifield::Left,
+                        s if s.eq_ignore_ascii_case("R") => VisualHemifield::Right,
+                        _ => VisualHemifield::Center,
+                    };
+                    (modality, hemifield)
+                };
+
+                let bucket = match (modality, hemifield) {
+                    (SensoryModality::Looming, VisualHemifield::Left) => 0,
+                    (SensoryModality::Looming, VisualHemifield::Right) => 1,
+                    (SensoryModality::Motion, VisualHemifield::Left) => 2,
+                    (SensoryModality::Motion, VisualHemifield::Right) => 3,
+                    (SensoryModality::Tonic, _) => 4,
+                    _ => 5,
+                };
+                let ordinal = counters[bucket];
+                counters[bucket] += 1;
+
+                let col_offset = ordinal % half_w;
+                let grid_col = match hemifield {
+                    VisualHemifield::Left => col_offset,
+                    VisualHemifield::Right => half_w + col_offset,
+                    VisualHemifield::Center => center_start + col_offset,
+                };
+                let grid_row = (ordinal / half_w) % OPTIC_GRID_H;
+
+                SensoryChannel {
+                    neuron_idx: idx,
+                    modality,
+                    hemifield,
+                    grid_col,
+                    grid_row,
+                }
+            })
+            .collect()
+    }
+
     /// Resolve `(sensory, motor[8], reward)` pools for either the synthetic scaffold
     /// (`SENSORY`/`MOTOR`/`REWARD`) or a real Drosophila connectome (`LC*`/`DN*`/`PAM*`).
     pub fn resolve_pools(&self) -> Result<NeuronPools, String> {
@@ -187,9 +361,11 @@ impl Connectome {
         let syn_m = self.indices_for_type_prefix("MOTOR");
         if !syn_s.is_empty() && syn_m.len() >= 8 {
             let syn_r = self.indices_for_type_prefix("REWARD");
+            let sensory_channels = self.build_sensory_channels(&syn_s, true);
             let labels = (0..syn_m.len()).map(|i| format!("MOTOR[{i}]")).collect();
             return Ok(NeuronPools {
                 sensory: syn_s,
+                sensory_channels,
                 motor: syn_m,
                 reward: syn_r,
                 motor_labels: labels,
@@ -265,8 +441,10 @@ impl Connectome {
             .map(|&idx| self.format_neuron_label(idx))
             .collect();
 
+        let sensory_channels = self.build_sensory_channels(&sensory, false);
         Ok(NeuronPools {
             sensory,
+            sensory_channels,
             motor,
             reward,
             motor_labels,
@@ -695,6 +873,68 @@ id,type,nt_type,side
             load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).is_err(),
             "infinite weight must error"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sensory_channels_classify_lc_types_and_mirror_on_p2() {
+        let dir = temp_dir("sensory_channels");
+        let neurons = dir.join("neurons.csv");
+        let synapses = dir.join("synapses.csv");
+        fs::write(
+            &neurons,
+            "\
+id,type,nt_type,side
+1,LC4,ACH,L
+2,LPLC2,ACH,R
+3,LC10a,ACH,L
+4,LC10d,ACH,R
+10,DNp09,ACH,L
+11,MDN,ACH,R
+12,DNa01,ACH,L
+13,DNa01,ACH,R
+14,DNp01,ACH,L
+15,DNp01,ACH,R
+16,DNa02,ACH,L
+17,DNa02,ACH,R
+",
+        )
+        .unwrap();
+        fs::write(&synapses, "pre_id,post_id,weight\n1,10,10\n").unwrap();
+
+        let conn = load_from_csv(&neurons, &synapses, None, NormalizeMode::Log1pRow).unwrap();
+        let pools = conn.resolve_pools().unwrap();
+        assert_eq!(pools.sensory_channels.len(), 4);
+        assert_eq!(pools.sensory_channels[0].modality, SensoryModality::Looming);
+        assert_eq!(pools.sensory_channels[0].hemifield, VisualHemifield::Left);
+        assert_eq!(pools.sensory_channels[1].modality, SensoryModality::Looming);
+        assert_eq!(pools.sensory_channels[1].hemifield, VisualHemifield::Right);
+        assert_eq!(pools.sensory_channels[2].modality, SensoryModality::Motion);
+        assert_eq!(pools.sensory_channels[2].hemifield, VisualHemifield::Left);
+        assert_eq!(pools.sensory_channels[3].modality, SensoryModality::Motion);
+        assert_eq!(pools.sensory_channels[3].hemifield, VisualHemifield::Right);
+
+        // Screen-left looming drives LC4(L) > LPLC2(R) on P1, and mirrors to LPLC2(R) > LC4(L) on P2.
+        let mut vis = VisualFeatures {
+            looming_left: 0.9,
+            looming_right: 0.0,
+            motion_left: 0.8,
+            motion_right: 0.0,
+            ..Default::default()
+        };
+        vis.looming_grid[0] = 0.9;
+        vis.motion_grid[0] = 0.8;
+
+        let mut p1_curr = vec![0.0; 4];
+        encode_sensory_currents(&pools.sensory_channels, &vis, 1.0, 1.0, true, &mut p1_curr);
+        assert!(p1_curr[0] > p1_curr[1] + 0.5, "P1 looming L>R: {p1_curr:?}");
+        assert!(p1_curr[2] > p1_curr[3] + 0.5, "P1 motion L>R: {p1_curr:?}");
+
+        let mut p2_curr = vec![0.0; 4];
+        encode_sensory_currents(&pools.sensory_channels, &vis, 1.0, 1.0, false, &mut p2_curr);
+        assert!(p2_curr[1] > p2_curr[0] + 0.5, "P2 looming R>L: {p2_curr:?}");
+        assert!(p2_curr[3] > p2_curr[2] + 0.5, "P2 motion R>L: {p2_curr:?}");
 
         let _ = fs::remove_dir_all(&dir);
     }

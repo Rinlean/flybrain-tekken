@@ -1,29 +1,29 @@
 # flybrain-tekken
 
 [![CI](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml/badge.svg)](https://github.com/Rinlean/flybrain-tekken/actions/workflows/ci.yml)
-[![Progress](https://img.shields.io/badge/Core_Progress-60%25_(3%2F5_Phases)-brightgreen)](#project-progress)
+[![Progress](https://img.shields.io/badge/Core_Progress-80%25_(4%2F5_Phases)-brightgreen)](#project-progress)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](Cargo.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows-0078D6.svg)](#prerequisites)
 
 Wire a real *Drosophila* (fruit fly) connectome (**MaleCNS v1.0** / **FlyWire**) into a real-time leaky integrate-and-fire (LIF) spiking neural network in **Rust** and let its descending motor neurons play **Tekken 8** through a virtual Xbox 360 controller.
 
-> **Status: Phase 2 Complete — Real Connectome Integration** *(experimental side project)*
-> Runs end-to-end in native Rust on either the synthetic scaffold or a **real MaleCNS v1.0 *Drosophila* connectome** (11,446 neurons, 330,104 synapses, `~0.68 ms/frame` headless vs. the `16.67 ms` 60 Hz budget, with verified left/right `LC → DN` impulse-response lateralization). The original Python v1 prototype is preserved at git tag `v1-python`.
+> **Status: Phase 3 Complete — Fly-Vision Front-End & Fighting-Game I/O** *(experimental side project)*
+> Runs end-to-end in native Rust with a retinotopic `16×8` optical-flow & `LPLC2`-inspired radial looming encoder mapped onto left/right `LC*` visual neurons, a Tekken-native stateful motor decoder (sidestep tap vs. crouch hold, `1+2`/`3+4` chords, block-on-looming bias), and DXGI Desktop Duplication capture with GDI fallback (`~0.42 ms/frame` on the 11,446-neuron / 330,104-synapse MaleCNS v1.0 connectome vs. the `16.67 ms` 60 Hz budget). The original Python v1 prototype is preserved at git tag `v1-python`.
 
 ---
 
 ## Project Progress
 
-**Core Roadmap (Phases 0–4):** `██████████████████░░░░░░░░░░░░` **60%** (`3 / 5` core phases complete)
+**Core Roadmap (Phases 0–4):** `████████████████████████░░░░░░` **80%** (`4 / 5` core phases complete)
 
 | Phase | Milestone | Status | Highlights |
 | :--- | :--- | :--- | :--- |
 | **Phase 0** | Synthetic Scaffold | ✅ Complete | Initial Python prototype, module layout, architecture audit |
 | **Phase 1** | v1 Foundation & Rust Port | ✅ Complete | Event-driven CSR LIF (`16×` sub-stepping), pure-Rust vision, Win32 capture, `vigem-client` digital D-pad, focus guard + `F12` kill-switch |
 | **Phase 2** | Real *Drosophila* Connectome | ✅ Complete | MaleCNS v1.0 GCS fetcher, 11.4k-neuron / 330k-synapse `LC*/CX/MB/DN*` subnetwork, Dale's-law NT polarity, `--validate-impulse` |
-| **Phase 3** | Fly-Vision Front-End & I/O | 🔜 Next | Retinotopic optical-flow/looming encoder (`LC*`), optional side-switch tracker, DXGI capture upgrade, motor hold/tap & chord decoder |
-| **Phase 4** | Native UI, R-STDP & Telemetry | 📋 Planned | Native `egui` desktop app (guided setup, ROI picker, P1/P2 & live controls, 60 FPS neural dashboard), Mushroom Body R-STDP checkpoints, `--record`/`--imitate`, CPG motifs |
+| **Phase 3** | Fly-Vision Front-End & I/O | ✅ Complete | `16×8` retinotopic optical flow & `LPLC2` radial looming -> `LC*(L/R)`, DXGI Desktop Duplication capture (`--capture auto\|dxgi\|gdi`), stateful motor decoder (hold/tap, `1+2`/`3+4` chords, block-on-looming) |
+| **Phase 4** | Native UI, R-STDP & Telemetry | 🔜 Next | Native `egui` desktop app (guided setup, ROI picker, P1/P2 & live controls, 60 FPS neural dashboard), Mushroom Body R-STDP checkpoints, `--record`/`--imitate`, CPG motifs |
 | **Phase 5** | Matchup Visual Cortex *(Optional)* | 🧪 Optional | Pose + temporal move classifier, Practice frame-data auto-labeler, working-memory interneurons, KBD/defense CPGs |
 
 See **[docs/ROADMAP.md](docs/ROADMAP.md)** for the full milestone breakdown and definition of done.
@@ -110,6 +110,7 @@ cargo run --release -- --headless --steps 120
 | `--neurons <PATH>` | *(synthetic)* | Path to exported connectome neurons CSV (`id,type,nt_type[,side]`; requires `--synapses`) |
 | `--synapses <PATH>` | *(synthetic)* | Path to exported connectome synapses CSV (`pre_id,post_id,weight`; requires `--neurons`) |
 | `--synaptic-gain <F64>` | `1.0` | Synaptic gain multiplier for LIF voltage integration |
+| `--capture <auto\|dxgi\|gdi>` | `auto` | Screen capture backend in live mode (`auto` prefers DXGI Desktop Duplication with Win32 GDI fallback) |
 | `--validate-impulse` | `false` | Run offline left/right `LC → DN` impulse-response lateralization check and exit |
 
 ---

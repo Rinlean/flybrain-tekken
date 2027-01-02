@@ -1,5 +1,312 @@
 use std::collections::VecDeque;
 
+pub const OPTIC_GRID_W: usize = 16;
+pub const OPTIC_GRID_H: usize = 8;
+pub const OPTIC_GRID_LEN: usize = OPTIC_GRID_W * OPTIC_GRID_H;
+
+/// Structured visual features extracted from the `play_area` retinotopic optic-flow grid.
+#[derive(Debug, Clone)]
+pub struct VisualFeatures {
+    /// Motion energy in `[0.0, 1.0]` for screen-left, center, and screen-right regions.
+    pub motion_left: f64,
+    pub motion_center: f64,
+    pub motion_right: f64,
+    /// Positive radial expansion (LPLC2-like looming) in `[0.0, 1.0]` per region.
+    pub looming_left: f64,
+    pub looming_center: f64,
+    pub looming_right: f64,
+    /// Peak combined looming threat in `[0.0, 1.0]` (used for defensive block bias).
+    pub looming_peak: f64,
+    /// Mean horizontal optical flow per hemifield in `[-1.0, 1.0]` (`+` = rightward).
+    pub flow_x_left: f64,
+    pub flow_x_right: f64,
+    /// Mean vertical optical flow in `[-1.0, 1.0]` (`+` = downward).
+    pub flow_y: f64,
+    /// Per-cell motion energy (`OPTIC_GRID_W * OPTIC_GRID_H`, row-major) in `[0.0, 1.0]`.
+    pub motion_grid: [f32; OPTIC_GRID_LEN],
+    /// Per-cell optical flow `(vx, vy)` (`OPTIC_GRID_W * OPTIC_GRID_H`, row-major) in `[-1.0, 1.0]`.
+    pub flow_grid: [(f32, f32); OPTIC_GRID_LEN],
+    /// Per-cell positive looming response (`OPTIC_GRID_W * OPTIC_GRID_H`, row-major) in `[0.0, 1.0]`.
+    pub looming_grid: [f32; OPTIC_GRID_LEN],
+}
+
+impl Default for VisualFeatures {
+    fn default() -> Self {
+        Self {
+            motion_left: 0.0,
+            motion_center: 0.0,
+            motion_right: 0.0,
+            looming_left: 0.0,
+            looming_center: 0.0,
+            looming_right: 0.0,
+            looming_peak: 0.0,
+            flow_x_left: 0.0,
+            flow_x_right: 0.0,
+            flow_y: 0.0,
+            motion_grid: [0.0; OPTIC_GRID_LEN],
+            flow_grid: [(0.0, 0.0); OPTIC_GRID_LEN],
+            looming_grid: [0.0; OPTIC_GRID_LEN],
+        }
+    }
+}
+
+/// Fast pure-Rust retinotopic fly-vision front-end.
+///
+/// Downsamples `play_area` to a `16x8` ommatidia-like luminance grid, computes
+/// regularized 3x3 Lucas-Kanade optical flow `(vx, vy)` and temporal motion energy,
+/// and applies a 4-arm radial outward matched filter (inspired by *Drosophila* `LPLC2`)
+/// to isolate true looming expansion from pure translation or recession.
+#[derive(Debug, Clone)]
+pub struct FlyVisionEncoder {
+    prev_luma: Option<[f32; OPTIC_GRID_LEN]>,
+    curr_luma: [f32; OPTIC_GRID_LEN],
+    temporal_alpha: f64,
+    features: VisualFeatures,
+}
+
+impl Default for FlyVisionEncoder {
+    fn default() -> Self {
+        Self::new(0.65)
+    }
+}
+
+impl FlyVisionEncoder {
+    pub fn new(temporal_alpha: f64) -> Self {
+        Self {
+            prev_luma: None,
+            curr_luma: [0.0; OPTIC_GRID_LEN],
+            temporal_alpha: temporal_alpha.clamp(0.05, 1.0),
+            features: VisualFeatures::default(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.prev_luma = None;
+        self.curr_luma.fill(0.0);
+        self.features = VisualFeatures::default();
+    }
+
+    pub fn last_features(&self) -> &VisualFeatures {
+        &self.features
+    }
+
+    /// Downsample BGRA frame into `OPTIC_GRID_W x OPTIC_GRID_H` normalized luminance `[0.0, 1.0]`.
+    /// Samples up to 4x4 interior pixels per cell so runtime stays O(1) (~2k pixels) at any resolution.
+    fn downsample_luma(frame: &Frame, out: &mut [f32; OPTIC_GRID_LEN]) -> bool {
+        if !frame.is_valid() {
+            return false;
+        }
+        let w = frame.width;
+        let h = frame.height;
+
+        for gy in 0..OPTIC_GRID_H {
+            let y0 = (gy * h) / OPTIC_GRID_H;
+            let y1 = (((gy + 1) * h) / OPTIC_GRID_H).max(y0 + 1).min(h);
+            let y_span = y1 - y0;
+            let y_step = (y_span / 4).max(1);
+
+            for gx in 0..OPTIC_GRID_W {
+                let x0 = (gx * w) / OPTIC_GRID_W;
+                let x1 = (((gx + 1) * w) / OPTIC_GRID_W).max(x0 + 1).min(w);
+                let x_span = x1 - x0;
+                let x_step = (x_span / 4).max(1);
+
+                let mut sum = 0.0f32;
+                let mut count = 0u32;
+
+                let mut y = y0;
+                while y < y1 {
+                    let row_off = y * w;
+                    let mut x = x0;
+                    while x < x1 {
+                        let off = (row_off + x) * 4;
+                        let b = frame.bgra[off] as f32;
+                        let g = frame.bgra[off + 1] as f32;
+                        let r = frame.bgra[off + 2] as f32;
+                        sum += (0.114 * b + 0.587 * g + 0.299 * r) * (1.0 / 255.0);
+                        count += 1;
+                        x += x_step;
+                    }
+                    y += y_step;
+                }
+
+                out[gy * OPTIC_GRID_W + gx] = if count > 0 { sum / count as f32 } else { 0.0 };
+            }
+        }
+        true
+    }
+
+    pub fn update(&mut self, play_area: &Frame) -> &VisualFeatures {
+        if !Self::downsample_luma(play_area, &mut self.curr_luma) {
+            return &self.features;
+        }
+
+        let Some(prev) = self.prev_luma else {
+            self.prev_luma = Some(self.curr_luma);
+            self.features = VisualFeatures::default();
+            return &self.features;
+        };
+
+        let mut avg = [0.0f32; OPTIC_GRID_LEN];
+        let mut it = [0.0f32; OPTIC_GRID_LEN];
+        let mut ix = [0.0f32; OPTIC_GRID_LEN];
+        let mut iy = [0.0f32; OPTIC_GRID_LEN];
+        let mut motion_grid = [0.0f32; OPTIC_GRID_LEN];
+
+        const NOISE_FLOOR: f32 = 0.02;
+        for i in 0..OPTIC_GRID_LEN {
+            avg[i] = 0.5 * (self.curr_luma[i] + prev[i]);
+            let diff = self.curr_luma[i] - prev[i];
+            it[i] = if diff.abs() > NOISE_FLOOR { diff } else { 0.0 };
+            motion_grid[i] = ((diff.abs() - NOISE_FLOOR).max(0.0) * 3.0).clamp(0.0, 1.0);
+        }
+
+        // Spatial gradients on temporally averaged grid
+        for y in 0..OPTIC_GRID_H {
+            for x in 0..OPTIC_GRID_W {
+                let idx = y * OPTIC_GRID_W + x;
+                let xm = x.saturating_sub(1);
+                let xp = (x + 1).min(OPTIC_GRID_W - 1);
+                let ym = y.saturating_sub(1);
+                let yp = (y + 1).min(OPTIC_GRID_H - 1);
+                let dx_denom = (xp - xm).max(1) as f32;
+                let dy_denom = (yp - ym).max(1) as f32;
+                ix[idx] = (avg[y * OPTIC_GRID_W + xp] - avg[y * OPTIC_GRID_W + xm]) / dx_denom;
+                iy[idx] = (avg[yp * OPTIC_GRID_W + x] - avg[ym * OPTIC_GRID_W + x]) / dy_denom;
+            }
+        }
+
+        // Regularized 3x3 Lucas-Kanade optical flow
+        let mut flow_grid = [(0.0f32, 0.0f32); OPTIC_GRID_LEN];
+        const REG_LAMBDA: f32 = 0.02;
+        const MIN_TEMPORAL_ENERGY: f32 = 1e-4;
+
+        for y in 0..OPTIC_GRID_H {
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(OPTIC_GRID_H - 1);
+            for x in 0..OPTIC_GRID_W {
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(OPTIC_GRID_W - 1);
+
+                let mut sxx = REG_LAMBDA;
+                let mut syy = REG_LAMBDA;
+                let mut sxy = 0.0f32;
+                let mut sxt = 0.0f32;
+                let mut syt = 0.0f32;
+                let mut stt = 0.0f32;
+
+                for ny in y0..=y1 {
+                    let row = ny * OPTIC_GRID_W;
+                    for nx in x0..=x1 {
+                        let k = row + nx;
+                        let gx = ix[k];
+                        let gy = iy[k];
+                        let gt = it[k];
+                        sxx += gx * gx;
+                        syy += gy * gy;
+                        sxy += gx * gy;
+                        sxt += gx * gt;
+                        syt += gy * gt;
+                        stt += gt * gt;
+                    }
+                }
+
+                if stt < MIN_TEMPORAL_ENERGY {
+                    continue;
+                }
+                let det = sxx * syy - sxy * sxy;
+                if det.abs() < 1e-6 {
+                    continue;
+                }
+                let vx = ((-syy * sxt + sxy * syt) / det).clamp(-1.0, 1.0);
+                let vy = ((sxy * sxt - sxx * syt) / det).clamp(-1.0, 1.0);
+                flow_grid[y * OPTIC_GRID_W + x] = (vx, vy);
+            }
+        }
+
+        // LPLC2-inspired 4-arm radial outward expansion detector across independent H/V radii 1..=3.
+        // Requires BOTH opposing horizontal outward flow (left<0 & right>0) AND opposing vertical
+        // outward flow (up<0 & down>0), cleanly rejecting pure translation and shrinking objects
+        // while handling non-square looming silhouettes (like advancing fighters).
+        let mut looming_grid = [0.0f32; OPTIC_GRID_LEN];
+        for y in 0..OPTIC_GRID_H {
+            for x in 0..OPTIC_GRID_W {
+                let mut best_h = 0.0f32;
+                let mut best_v = 0.0f32;
+                for r in 1..=3usize {
+                    if x >= r && x + r < OPTIC_GRID_W {
+                        let out_l = (-flow_grid[y * OPTIC_GRID_W + (x - r)].0).max(0.0);
+                        let out_r = flow_grid[y * OPTIC_GRID_W + (x + r)].0.max(0.0);
+                        best_h = best_h.max((out_l * out_r).sqrt());
+                    }
+                    if y >= r && y + r < OPTIC_GRID_H {
+                        let out_u = (-flow_grid[(y - r) * OPTIC_GRID_W + x].1).max(0.0);
+                        let out_d = flow_grid[(y + r) * OPTIC_GRID_W + x].1.max(0.0);
+                        best_v = best_v.max((out_u * out_d).sqrt());
+                    }
+                }
+                looming_grid[y * OPTIC_GRID_W + x] = (best_h * best_v).sqrt().clamp(0.0, 1.0);
+            }
+        }
+
+        // Aggregate regional features: left (0..8), center (4..12), right (8..16)
+        let region_stats = |x_start: usize, x_end: usize| -> (f64, f64, f64) {
+            let mut m_sum = 0.0f64;
+            let mut l_max = 0.0f64;
+            let mut l_sum = 0.0f64;
+            let mut vx_sum = 0.0f64;
+            let mut count = 0usize;
+            for y in 0..OPTIC_GRID_H {
+                for x in x_start..x_end {
+                    let k = y * OPTIC_GRID_W + x;
+                    m_sum += motion_grid[k] as f64;
+                    let lv = looming_grid[k] as f64;
+                    l_sum += lv;
+                    if lv > l_max {
+                        l_max = lv;
+                    }
+                    vx_sum += flow_grid[k].0 as f64;
+                    count += 1;
+                }
+            }
+            let denom = count.max(1) as f64;
+            // Boost regional motion mean (typical active fighters occupy ~15-35% of play_area)
+            let motion = ((m_sum / denom) * 3.0).clamp(0.0, 1.0);
+            // Blend peak and mean looming so localized incoming limbs still register cleanly
+            let looming = (0.7 * l_max + 0.3 * (l_sum / denom) * 4.0).clamp(0.0, 1.0);
+            let mean_vx = (vx_sum / denom).clamp(-1.0, 1.0);
+            (motion, looming, mean_vx)
+        };
+
+        let (raw_ml, raw_ll, raw_vxl) = region_stats(0, OPTIC_GRID_W / 2);
+        let (raw_mc, raw_lc, _) = region_stats(OPTIC_GRID_W / 4, (OPTIC_GRID_W * 3) / 4);
+        let (raw_mr, raw_lr, raw_vxr) = region_stats(OPTIC_GRID_W / 2, OPTIC_GRID_W);
+        let raw_vy = (flow_grid.iter().map(|&(_, vy)| vy as f64).sum::<f64>()
+            / OPTIC_GRID_LEN as f64)
+            .clamp(-1.0, 1.0);
+
+        let a = self.temporal_alpha;
+        let b = 1.0 - a;
+        let f = &mut self.features;
+        f.motion_left = a * raw_ml + b * f.motion_left;
+        f.motion_center = a * raw_mc + b * f.motion_center;
+        f.motion_right = a * raw_mr + b * f.motion_right;
+        f.looming_left = a * raw_ll + b * f.looming_left;
+        f.looming_center = a * raw_lc + b * f.looming_center;
+        f.looming_right = a * raw_lr + b * f.looming_right;
+        f.looming_peak = f.looming_left.max(f.looming_center).max(f.looming_right);
+        f.flow_x_left = a * raw_vxl + b * f.flow_x_left;
+        f.flow_x_right = a * raw_vxr + b * f.flow_x_right;
+        f.flow_y = a * raw_vy + b * f.flow_y;
+        f.motion_grid = motion_grid;
+        f.flow_grid = flow_grid;
+        f.looming_grid = looming_grid;
+
+        self.prev_luma = Some(self.curr_luma);
+        &self.features
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub width: usize,
@@ -396,5 +703,77 @@ mod tests {
 
         let truncated = Frame::new(64, 32, vec![0u8; 8]);
         assert_eq!(estimate_distance(&truncated), 0.5);
+    }
+
+    fn draw_box(frame: &mut Frame, x0: usize, y0: usize, x1: usize, y1: usize, val: u8) {
+        for y in y0.min(frame.height)..y1.min(frame.height) {
+            for x in x0.min(frame.width)..x1.min(frame.width) {
+                set_px(frame, x, y, val, val, val);
+            }
+        }
+    }
+
+    #[test]
+    fn test_fly_vision_detects_directional_optical_flow_without_false_looming() {
+        let mut enc = FlyVisionEncoder::new(1.0);
+        let mut f0 = blank_frame(128, 64);
+        draw_box(&mut f0, 16, 16, 48, 48, 255);
+        let mut f1 = blank_frame(128, 64);
+        // Translate purely rightward by 1 grid cell (8px on 128px width)
+        draw_box(&mut f1, 24, 16, 56, 48, 255);
+
+        let _ = enc.update(&f0);
+        let feat = enc.update(&f1);
+
+        assert!(
+            feat.flow_x_left > 0.05,
+            "expected positive rightward optical flow in left half, got {}",
+            feat.flow_x_left
+        );
+        assert!(
+            feat.motion_left > feat.motion_right,
+            "expected motion concentrated on left: L={}, R={}",
+            feat.motion_left,
+            feat.motion_right
+        );
+        assert!(
+            feat.looming_peak < 0.05,
+            "pure translation must not trigger false looming, got {}",
+            feat.looming_peak
+        );
+    }
+
+    #[test]
+    fn test_fly_vision_detects_localized_looming_and_ignores_receding() {
+        // Expanding box on the RIGHT half of play_area
+        let mut enc = FlyVisionEncoder::new(1.0);
+        let mut f0 = blank_frame(128, 64);
+        draw_box(&mut f0, 88, 24, 104, 40, 255); // cols 11..13, rows 3..5
+        let mut f1 = blank_frame(128, 64);
+        draw_box(&mut f1, 80, 16, 112, 48, 255); // cols 10..14, rows 2..6
+
+        let _ = enc.update(&f0);
+        let loom_feat = enc.update(&f1);
+        assert!(
+            loom_feat.looming_right > 0.35,
+            "expected strong looming on right half, got {}",
+            loom_feat.looming_right
+        );
+        assert!(
+            loom_feat.looming_right > loom_feat.looming_left * 3.0,
+            "looming should be localized to right half: L={}, R={}",
+            loom_feat.looming_left,
+            loom_feat.looming_right
+        );
+
+        // Now reverse (shrink/recede): f1 -> f0 must NOT trigger looming
+        let mut shrink_enc = FlyVisionEncoder::new(1.0);
+        let _ = shrink_enc.update(&f1);
+        let shrink_feat = shrink_enc.update(&f0);
+        assert!(
+            shrink_feat.looming_peak < 0.05,
+            "receding/shrinking object must not trigger looming, got {}",
+            shrink_feat.looming_peak
+        );
     }
 }

@@ -4,7 +4,16 @@ All notable changes to `flybrain-tekken` are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] — Phase 3: Fly-Vision Front-End & Fighting-Game I/O
+
 ### Added
+- Retinotopic `16×8` optical-flow & `LPLC2`-inspired 4-arm radial looming encoder (`FlyVisionEncoder` in `src/vision.rs`), separating true looming expansion from pure translation and receding motion.
+- Modality- and hemisphere-aware sensory current mapping (`SensoryChannel`, `encode_sensory_currents` in `src/connectome.rs`) routing looming cues to `LC4`/`LC6`/`LC16`/`LPLC2` and motion cues to `LC10*`/`LPLC1`/`LPLC4` with automatic P2 horizontal mirroring.
+- Stateful Tekken-native motor decoder (`MotorDecoder` in `src/control.rs`) with hysteresis, sidestep tap + cooldown vs. crouch hold, attack pulse/cooldown, `1+2`/`3+4` chord synchronization, and block-on-looming reflex bias.
+- Low-latency Windows DXGI Desktop Duplication capture (`DxgiRegionCapture`, `--capture auto|dxgi|gdi` in `src/capture.rs`) with cached timeout handling, `ACCESS_LOST` recovery, multi-monitor output selection, and automatic GDI `BitBlt` fallback.
+- Full-desktop GDI snapshot helper (`grab_desktop_snapshot`) in `src/capture.rs` for upcoming in-app ROI calibration.
+
+### Previously in Unreleased
 - MIT open-source license (`LICENSE`) and public `Cargo.toml` metadata.
 - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running `cargo fmt`, `cargo clippy`, `cargo test`, and a headless release smoke test on Windows.
 - `CONTRIBUTING.md`, `CHANGELOG.md`, and `scripts/requirements.txt`.

@@ -33,14 +33,14 @@ The finished **flybrain-tekken** experiment is an interactive, real-time **biolo
 - [x] Applied **neurotransmitter polarity** (`ACh = +1`, `GABA/Glu = -1`), postsynaptic L1 `log1p` normalization, and `--neurons`/`--synapses`/`--synaptic-gain` Rust CLI loading with fixed-slot biological pool resolution (`DNp09`, `MDN`, `DNa01`, `DNp01`, `DNa02`).
 - [x] Validated with offline `--validate-impulse` (`LC_L` vs `LC_R` -> `DN_L`/`DN_R` pool-normalized ipsilateral asymmetry shift `1.955`, `11.5 Hz` mean rate, `0.00 Hz` post-stimulus decay) and 60 Hz headless benchmark (`22.28 Hz` mean rate, `0.680 ms` mean / `0.939 ms` max per frame).
 
-### Phase 3 — v3 Fly-Vision Front-End & Fighting-Game I/O *(Next)*
+### Phase 3 — v3 Fly-Vision Front-End & Fighting-Game I/O *(Complete)*
 **Goal:** Replace the broken Otsu blob heuristic with real visual motion & fighter-state perception.
-- **Retinotopic motion/looming encoder:** Compute fast downsampled optical flow / looming expansion on the `play_area` crop (left/right/center visual fields) and inject directly into matching left/right `LC*` visual neurons.
-- **Optional lightweight fighter tracker (ONNX):** Detect P1/P2 bounding boxes + current side (left/right) so egocentric `approach`/`retreat` stays correct after side-switches.
-- **DXGI capture upgrade (`windows-capture` / DXGI Desktop Duplication):** Drop-in `FrameCapture` implementation for lower capture latency than Win32 `BitBlt` while staying 100% external (no memory reading).
-- **Motor decoder polish:** Minimum hold/tap windows for sidestep vs. crouch, `1+2`/`3+4` chords, and block-on-looming bias.
+- [x] **Retinotopic motion/looming encoder (`FlyVisionEncoder`):** Fast `16×8` downsampled Lucas-Kanade optical flow + `LPLC2`-inspired 4-arm radial outward looming expansion detector on `play_area`, mapped egocentrically onto left/right `LC4`/`LC6`/`LC16`/`LPLC2` (looming) and `LC10*`/`LPLC1`/`LPLC4` (motion) neurons with P2 horizontal mirroring.
+- [x] **DXGI capture upgrade (`DxgiRegionCapture` + `--capture auto|dxgi|gdi`):** Low-latency Windows DXGI Desktop Duplication backend using `IDXGIOutputDuplication` with `WAIT_TIMEOUT` caching, `ACCESS_LOST` recovery, multi-monitor output selection, and automatic fallback to Win32 GDI `BitBlt` (100% external, zero memory reading).
+- [x] **Motor decoder polish (`MotorDecoder`):** Schmitt-trigger hysteresis, crisp sidestep tap + cooldown vs. strong crouch hold, attack press/cooldown pulsing, `1+2`/`3+4` chord synchronization, and defensive block-on-looming bias.
+- *(Optional future add-on)* Lightweight ONNX fighter side-switch tracker (deferred to Phase 5 pose/matchup module).
 
-### Phase 4 — v4 Native Desktop UI, Memory & "Learn From Me" Training
+### Phase 4 — v4 Native Desktop UI, Memory & "Learn From Me" Training *(Next)*
 **Goal:** Make the app effortless to set up and run via a single native Rust desktop UI (no CLI flags or Python calibration scripts required), give the flybrain persistent memory across sessions, let you train it in mirror matches or from your own gameplay, and visualize its brain live.
 - **Native Desktop App & Guided Setup UX (`egui`/`eframe`):** Single-window launcher & control panel with:
   - **One-click setup & ROI calibration:** Visual drag-to-calibrate overlay for `player_health`, `opponent_health`, and `play_area` (replacing `scripts/calibrate.py`), plus in-app connectome fetcher/selector (`Synthetic` vs. `MaleCNS v1.0`) and ViGEmBus / Tekken 8 Borderless status checks.

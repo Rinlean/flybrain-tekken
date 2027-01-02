@@ -8,14 +8,17 @@ use std::time::{Duration, Instant};
 use clap::{Parser, ValueEnum};
 
 use flybrain_tekken::capture::{
-    enable_dpi_awareness, CapturedFrames, FrameCapture, RegionsConfig, Win32RegionCapture,
+    create_capture, enable_dpi_awareness, CaptureBackend, CapturedFrames, FrameCapture,
+    RegionsConfig,
 };
-use flybrain_tekken::connectome::{build_synthetic_connectome, load_from_csv, NormalizeMode};
+use flybrain_tekken::connectome::{
+    build_synthetic_connectome, encode_sensory_currents, load_from_csv, NormalizeMode,
+};
 use flybrain_tekken::control::{
     is_kill_switch_pressed, is_tekken_focused, TekkenController, VK_F12,
 };
 use flybrain_tekken::sim::{validate_lc_dn_impulse, LIFNetwork, LIFParams};
-use flybrain_tekken::vision::{estimate_distance, health_fraction, Anchor, Frame, HealthTracker};
+use flybrain_tekken::vision::{health_fraction, Anchor, FlyVisionEncoder, Frame, HealthTracker};
 
 const TARGET_HZ: f64 = 60.0;
 const FRAME_DT: f64 = 1.0 / TARGET_HZ;
@@ -50,6 +53,26 @@ fn extract_health_fractions(frames: &CapturedFrames, side: Side) -> (f64, f64) {
     match side {
         Side::P1 => (left_frac, right_frac),
         Side::P2 => (right_frac, left_frac),
+    }
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureMode {
+    /// Prefer DXGI Desktop Duplication, falling back to Win32 GDI BitBlt
+    Auto,
+    /// Require DXGI Desktop Duplication
+    Dxgi,
+    /// Use Win32 GDI BitBlt region capture
+    Gdi,
+}
+
+impl From<CaptureMode> for CaptureBackend {
+    fn from(mode: CaptureMode) -> Self {
+        match mode {
+            CaptureMode::Auto => CaptureBackend::Auto,
+            CaptureMode::Dxgi => CaptureBackend::Dxgi,
+            CaptureMode::Gdi => CaptureBackend::Gdi,
+        }
     }
 }
 
@@ -91,6 +114,10 @@ struct Args {
     #[arg(long, default_value_t = 1.0)]
     synaptic_gain: f64,
 
+    /// Screen capture backend in live mode (`auto` prefers DXGI Desktop Duplication with GDI fallback)
+    #[arg(long, value_enum, default_value_t = CaptureMode::Auto)]
+    capture: CaptureMode,
+
     /// Run offline left/right LC -> DN impulse-response validation and exit
     #[arg(long)]
     validate_impulse: bool,
@@ -115,16 +142,24 @@ fn synthetic_frames(step_idx: usize) -> CapturedFrames {
     }
 
     let mut play_bgra = vec![0u8; 128 * 64 * 4];
-    let x1 = 20 + (step_idx % 20);
-    let x2 = 100 - (step_idx % 20);
-    for y in 20..50 {
-        for x in x1..(x1 + 12) {
+    // Left fighter translates smoothly; right fighter periodically expands to simulate looming attacks.
+    let phase = step_idx % 20;
+    let x1 = 16 + phase * 2;
+    let expand = if phase < 10 { phase } else { 19 - phase };
+    let cx2 = 96usize;
+    let cy2 = 32usize;
+    let half_w = 6 + expand;
+    let half_h = 8 + expand;
+    for y in 16..48 {
+        for x in x1..(x1 + 16).min(128) {
             let off = (y * 128 + x) * 4;
-            play_bgra[off] = 255;
-            play_bgra[off + 1] = 255;
-            play_bgra[off + 2] = 255;
+            play_bgra[off] = 220;
+            play_bgra[off + 1] = 220;
+            play_bgra[off + 2] = 220;
         }
-        for x in (x2 - 12)..x2 {
+    }
+    for y in cy2.saturating_sub(half_h)..(cy2 + half_h).min(64) {
+        for x in cx2.saturating_sub(half_w)..(cx2 + half_w).min(128) {
             let off = (y * 128 + x) * 4;
             play_bgra[off] = 255;
             play_bgra[off + 1] = 255;
@@ -230,6 +265,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         .resolve_pools()
         .map_err(|e| -> Box<dyn Error> { e.into() })?;
     let sensory_idx = pools.sensory;
+    let sensory_channels = pools.sensory_channels;
     let motor_idx = pools.motor;
     let reward_idx = pools.reward;
     let n_sensory = sensory_idx.len();
@@ -252,10 +288,13 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             args.config.display()
         );
         let cfg = RegionsConfig::from_file(&args.config)?;
-        Some(Box::new(Win32RegionCapture::new(cfg)))
+        let cap = create_capture(cfg, args.capture.into())?;
+        println!("Active capture backend: {}", cap.backend_name());
+        Some(cap)
     };
 
     let mut controller = TekkenController::new(0.4, args.headless)?;
+    let mut vision_encoder = FlyVisionEncoder::default();
     let mut player_hp = HealthTracker::new(0.5);
     let mut opp_hp = HealthTracker::new(0.5);
 
@@ -277,6 +316,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
     let mut rate_sum_hz = 0.0f64;
     let mut latency_sum_ms = 0.0f64;
     let mut latency_max_ms = 0.0f64;
+    let mut peak_looming_seen = 0.0f64;
     let mut was_focused = true;
     let mut sensory_values = vec![0.0f64; n_sensory];
 
@@ -289,6 +329,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
             if !args.no_focus_guard && !is_tekken_focused("TEKKEN 8") {
                 if was_focused {
                     controller.release_all();
+                    vision_encoder.reset();
                     was_focused = false;
                 }
                 thread::sleep(Duration::from_millis(50));
@@ -305,22 +346,22 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         };
 
         let (p_frac, o_frac) = extract_health_fractions(&frames, args.side);
-        let distance = estimate_distance(&frames.play_area);
-
         let (p_smoothed, p_delta) = player_hp.update(p_frac);
         let (o_smoothed, o_delta) = opp_hp.update(o_frac);
 
-        let third = n_sensory / 3;
-        for (i, val) in sensory_values.iter_mut().enumerate() {
-            let base = if i < third {
-                p_smoothed
-            } else if i < 2 * third {
-                o_smoothed
-            } else {
-                1.0 - distance
-            };
-            *val = base * 2.0;
+        let visual = vision_encoder.update(&frames.play_area);
+        if visual.looming_peak > peak_looming_seen {
+            peak_looming_seen = visual.looming_peak;
         }
+
+        encode_sensory_currents(
+            &sensory_channels,
+            visual,
+            p_smoothed,
+            o_smoothed,
+            args.side.facing_right(),
+            &mut sensory_values,
+        );
 
         let mut ext_input = net.inject_sensory(&sensory_values);
         if !reward_idx.is_empty() {
@@ -335,7 +376,11 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         net.step(FRAME_DT, Some(&ext_input));
         let motor_activity = net.read_motor();
         controller
-            .apply_motor_activity(motor_activity, args.side.facing_right())
+            .apply_motor_activity_with_looming(
+                motor_activity,
+                args.side.facing_right(),
+                visual.looming_peak,
+            )
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
 
         let elapsed = t0.elapsed();
@@ -362,7 +407,7 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         let mean_hz = rate_sum_hz / step_idx as f64;
         let mean_ms = latency_sum_ms / step_idx as f64;
         println!(
-            "Completed {step_idx} steps | mean firing rate: {mean_hz:.2} Hz | total spikes: {total_spikes} | latency: mean={mean_ms:.3} ms, max={latency_max_ms:.3} ms (budget: {:.2} ms)",
+            "Completed {step_idx} steps | mean firing rate: {mean_hz:.2} Hz | total spikes: {total_spikes} | peak looming: {peak_looming_seen:.2} | latency: mean={mean_ms:.3} ms, max={latency_max_ms:.3} ms (budget: {:.2} ms)",
             FRAME_DT * 1000.0
         );
     }

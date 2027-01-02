@@ -17,6 +17,7 @@ fn test_headless_cli_smoke() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Completed 30 steps"), "stdout: {stdout}");
     assert!(stdout.contains("mean firing rate:"), "stdout: {stdout}");
+    assert!(stdout.contains("peak looming:"), "stdout: {stdout}");
 }
 
 #[test]
