@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod connectome;
 pub mod control;
+pub mod cpg;
 pub mod engine;
 pub mod imitation;
 pub mod plasticity;

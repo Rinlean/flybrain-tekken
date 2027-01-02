@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use clap::{Parser, ValueEnum};
 
 use flybrain_tekken::capture::CaptureBackend;
+use flybrain_tekken::cpg::CpgBank;
 use flybrain_tekken::engine::{
     load_connectome_from_source, run_engine_loop, ConnectomeSource, EngineConfig,
     LiveControlUpdates, Side as EngineSide, TelemetrySnapshot, FRAME_DT,
@@ -128,6 +129,22 @@ struct Args {
     #[arg(long, default_value_t = 3)]
     imitate_epochs: usize,
 
+    /// Optional JSON bank of additive CPG motor motifs layered on top of raw 8-channel DN outputs
+    #[arg(long)]
+    cpg_bank: Option<PathBuf>,
+
+    /// Enable the built-in default additive Tekken CPG motif bank (ignored if --cpg-bank is set)
+    #[arg(long)]
+    enable_cpg: bool,
+
+    /// Extract recurring short attack bursts from a --record JSON file into a CPG motif bank JSON
+    #[arg(long)]
+    extract_cpg: Option<PathBuf>,
+
+    /// Output path for --extract-cpg (defaults to configs/cpg_motifs.json)
+    #[arg(long)]
+    cpg_out: Option<PathBuf>,
+
     /// Launch the native egui desktop launcher, ROI calibrator & 60 FPS neural telemetry UI
     #[arg(long)]
     ui: bool,
@@ -226,6 +243,23 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if let Some(rec_path) = args.extract_cpg.as_ref() {
+        let out_path = args
+            .cpg_out
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("configs/cpg_motifs.json"));
+        let recording = RecordingFile::load(rec_path)?;
+        let bank = CpgBank::extract_from_recording(&recording, 2, 6);
+        bank.save(&out_path)?;
+        println!(
+            "Extracted {} additive CPG motifs from {} frames -> {}",
+            bank.motifs.len(),
+            recording.frames.len(),
+            out_path.display()
+        );
+        return Ok(());
+    }
+
     if let Some(rec_path) = args.imitate.as_ref() {
         let out_ckpt = args
             .checkpoint
@@ -321,6 +355,8 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
         checkpoint_path: args.checkpoint,
         prior_checkpoint_path: args.prior,
         record_path: args.record.clone(),
+        cpg_bank_path: args.cpg_bank,
+        enable_default_cpg: args.enable_cpg,
         max_steps,
         pace_headless: false,
         ..EngineConfig::default()

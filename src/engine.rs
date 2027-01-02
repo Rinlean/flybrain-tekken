@@ -16,6 +16,7 @@ use crate::connectome::{
 use crate::control::{
     is_kill_switch_pressed, is_tekken_focused, MotorState, TekkenController, VK_F12,
 };
+use crate::cpg::{CpgBank, CpgScheduler};
 use crate::imitation::{
     poll_human_keyboard_motor_state, RecordedFrame, RecordedVisual, RecordingFile,
 };
@@ -77,6 +78,8 @@ pub struct EngineConfig {
     pub checkpoint_path: Option<PathBuf>,
     pub prior_checkpoint_path: Option<PathBuf>,
     pub record_path: Option<PathBuf>,
+    pub cpg_bank_path: Option<PathBuf>,
+    pub enable_default_cpg: bool,
     pub round_timeout_secs: Option<f64>,
     pub max_steps: Option<usize>,
     /// Pace headless loops to real-time 60 Hz (true for live GUI preview, false for CLI benchmarks).
@@ -100,6 +103,8 @@ impl Default for EngineConfig {
             checkpoint_path: None,
             prior_checkpoint_path: None,
             record_path: None,
+            cpg_bank_path: None,
+            enable_default_cpg: false,
             round_timeout_secs: None,
             max_steps: None,
             pace_headless: true,
@@ -509,6 +514,13 @@ pub fn run_engine_loop(
         .to_string();
 
     let mut controller = TekkenController::new(0.4, config.headless)?;
+    let mut cpg_scheduler = if let Some(bank_path) = config.cpg_bank_path.as_ref() {
+        Some(CpgScheduler::new(CpgBank::load(bank_path)?))
+    } else if config.enable_default_cpg {
+        Some(CpgScheduler::new(CpgBank::default_tekken_bank()))
+    } else {
+        None
+    };
     let mut vision_encoder = FlyVisionEncoder::default();
     let mut player_hp = HealthTracker::new(0.5);
     let mut opp_hp = HealthTracker::new(0.5);
@@ -645,13 +657,23 @@ pub fn run_engine_loop(
         }
 
         let motor_activity = net.read_motor();
-        let motor_state = controller
-            .apply_motor_activity_with_looming(
+        let base_motor = controller
+            .decode_motor_activity_with_looming(
                 motor_activity,
                 cur_side.facing_right(),
                 visual.looming_peak,
             )
             .map_err(|e| -> Box<dyn Error> { e.into() })?;
+        let motor_state = match cpg_scheduler.as_mut() {
+            Some(sched) => sched.apply_additive(
+                base_motor,
+                motor_activity,
+                cur_side.facing_right(),
+                visual.looming_peak,
+            ),
+            None => base_motor,
+        };
+        controller.send_motor_state(motor_state);
 
         if let Some(rec) = recording.as_mut() {
             let recorded_motor = if config.headless {

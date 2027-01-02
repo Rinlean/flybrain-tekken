@@ -617,6 +617,24 @@ impl TekkenController {
         })
     }
 
+    pub fn decode_motor_activity_with_looming(
+        &mut self,
+        activity: &[f64],
+        facing_right: bool,
+        looming_threat: f64,
+    ) -> Result<MotorState, String> {
+        self.decoder
+            .decode_step(activity, facing_right, looming_threat)
+    }
+
+    pub fn send_motor_state(&mut self, state: MotorState) {
+        #[cfg(windows)]
+        if let Some(gp) = self.gamepad.as_mut() {
+            gp.send(state);
+        }
+        self.last_state = state;
+    }
+
     pub fn apply_motor_activity(
         &mut self,
         activity: &[f64],
