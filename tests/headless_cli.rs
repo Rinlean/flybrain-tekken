@@ -157,3 +157,53 @@ fn test_cli_rejects_invalid_synaptic_gain_and_zero_steps() {
         "expected clear --steps error message, got: {stderr}"
     );
 }
+
+#[test]
+fn test_cli_rstdp_training_and_checkpoint_persistence() {
+    let ckpt = std::env::temp_dir().join(format!(
+        "flybrain_tekken_cli_ckpt_{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt);
+
+    let bin = env!("CARGO_BIN_EXE_flybrain-tekken");
+    let out = Command::new(bin)
+        .args([
+            "--headless",
+            "--steps",
+            "90",
+            "--train",
+            "--checkpoint",
+            ckpt.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to run --train headless");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("R-STDP stats:"), "stdout: {stdout}");
+    assert!(ckpt.exists(), "expected checkpoint file to be created");
+
+    // Second run loads existing checkpoint cleanly
+    let out2 = Command::new(bin)
+        .args([
+            "--headless",
+            "--steps",
+            "30",
+            "--train",
+            "--checkpoint",
+            ckpt.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to reload checkpoint");
+    assert!(
+        out2.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    let _ = std::fs::remove_file(&ckpt);
+}

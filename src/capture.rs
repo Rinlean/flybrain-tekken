@@ -33,6 +33,18 @@ impl RegionsConfig {
         Self::from_json_str(&raw)
     }
 
+    pub fn to_file(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        self.validate()?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let json = serde_json::to_string_pretty(self)?;
+        fs::write(path, json)?;
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), Box<dyn Error>> {
         for (name, r) in [
             ("player_health", self.player_health),
@@ -621,5 +633,37 @@ mod tests {
             height: 3,
         };
         assert!(crop_bgra_region(&src, 10, 8, 100, 200, oob).is_err());
+    }
+
+    #[test]
+    fn test_regions_config_to_file_roundtrip() {
+        let cfg = RegionsConfig {
+            player_health: Region {
+                left: 100,
+                top: 40,
+                width: 500,
+                height: 20,
+            },
+            opponent_health: Region {
+                left: 1300,
+                top: 40,
+                width: 500,
+                height: 20,
+            },
+            play_area: Region {
+                left: 200,
+                top: 200,
+                width: 1500,
+                height: 700,
+            },
+        };
+        let path = std::env::temp_dir().join(format!(
+            "flybrain_tekken_regions_{}.json",
+            std::process::id()
+        ));
+        cfg.to_file(&path).unwrap();
+        let reloaded = RegionsConfig::from_file(&path).unwrap();
+        assert_eq!(reloaded, cfg);
+        let _ = fs::remove_file(&path);
     }
 }

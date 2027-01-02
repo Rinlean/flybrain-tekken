@@ -174,6 +174,30 @@ impl LIFNetwork {
     pub fn read_motor(&self) -> &[f64] {
         &self.motor_activity
     }
+
+    pub fn n_neurons(&self) -> usize {
+        self.n
+    }
+
+    pub fn weights(&self) -> &CsrMatrix {
+        &self.weights
+    }
+
+    pub fn weights_mut(&mut self) -> &mut CsrMatrix {
+        &mut self.weights
+    }
+
+    pub fn params(&self) -> LIFParams {
+        self.params
+    }
+
+    pub fn params_mut(&mut self) -> &mut LIFParams {
+        &mut self.params
+    }
+
+    pub fn last_frame_spikes(&self) -> &[bool] {
+        &self.frame_spikes
+    }
 }
 
 #[derive(Debug, Clone)]
